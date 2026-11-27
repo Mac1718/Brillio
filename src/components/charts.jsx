@@ -136,7 +136,7 @@ export function BarChartView({ data, dataKey = 'value', name = 'Assets', currenc
       <ResponsiveContainer width="100%" height={height}>
         <BarChart data={data} layout="vertical" margin={{ top: 4, right: 18, bottom: 0, left: 4 }} barCategoryGap="22%">
           <CartesianGrid stroke="var(--chart-grid)" horizontal={false} />
-          <XAxis type="number" tick={AXIS} axisLine={false} tickLine={false} tickFormatter={(v) => (asCurrency ? formatCurrency(v, currency, true) : formatNumber(v))} />
+          <XAxis type="number" allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} tickFormatter={(v) => (asCurrency ? formatCurrency(v, currency, true) : formatNumber(v))} />
           <YAxis type="category" dataKey="name" tick={AXIS} axisLine={false} tickLine={false} width={112} />
           <Tooltip cursor={{ fill: 'var(--panel-2)' }} content={<ChartTooltip currency={currency} asCurrency={asCurrency} />} />
           <Bar dataKey={dataKey} name={name} fill={color} radius={[0, 4, 4, 0]} maxBarSize={18} isAnimationActive={false}>

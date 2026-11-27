@@ -297,6 +297,24 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS city_locations_city ON city_locations (city_key);
     `,
   },
+  {
+    // Vendors are no longer India-only: each record can carry a country, and
+    // resolved locations cache the country/country code used by the world map.
+    id: '010_vendor_country',
+    run: async () => {
+      const addColumn = async (table, column, type) => {
+        try {
+          await exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        } catch (error) {
+          if (!/duplicate column|already exists/i.test(String(error.message))) throw error
+        }
+      }
+      await addColumn('vendors', 'country', 'TEXT')
+      await addColumn('city_locations', 'country', 'TEXT')
+      await addColumn('city_locations', 'country_code', 'TEXT')
+      await exec('CREATE INDEX IF NOT EXISTS vendors_country ON vendors (country)')
+    },
+  },
 ]
 
 export async function migrate() {

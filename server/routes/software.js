@@ -121,7 +121,51 @@ router.get('/', async (req, res, next) => {
 
     const now = new Date()
     const items = rows.map((row) => shape(row, now))
-    const summary = await samStatistics()
+
+    // Statistics describe exactly the records in view: search and status filters
+    // therefore move the KPI cards and charts together with the table.
+    const summary = items.reduce(
+      (acc, item) => {
+        acc.total += 1
+        if (item.daysRemaining == null) acc.unknown += 1
+        else if (item.daysRemaining < 0) acc.expired += 1
+        else if (item.daysRemaining <= 30) acc.expiring30 += 1
+        else acc.active += 1
+        return acc
+      },
+      { total: 0, active: 0, expiring30: 0, expired: 0, unknown: 0 },
+    )
+
+    const vendorMap = new Map()
+    items.forEach((item) => {
+      const name = String(item.vendorName || '').trim()
+      if (!name) return
+      vendorMap.set(name, (vendorMap.get(name) || 0) + 1)
+    })
+    const byVendor = [...vendorMap.entries()]
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
+
+    const trendMap = new Map()
+    items.forEach((item) => {
+      if (!item.expiryDate) return
+      const key = item.expiryDate.slice(0, 7)
+      trendMap.set(key, (trendMap.get(key) || 0) + 1)
+    })
+    const expiryTrend = [...trendMap.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([key, value]) => {
+        const [year, month] = key.split('-').map(Number)
+        return {
+          name: key,
+          label: new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-GB', {
+            month: 'short',
+            year: '2-digit',
+            timeZone: 'UTC',
+          }),
+          value,
+        }
+      })
 
     const statusRows = await query(
       "SELECT DISTINCT software_status FROM software_assets WHERE software_status IS NOT NULL AND software_status <> '' ORDER BY software_status",
@@ -134,6 +178,8 @@ router.get('/', async (req, res, next) => {
     res.json({
       items,
       summary,
+      byVendor,
+      expiryTrend,
       filters: {
         statuses,
         licenceTypes: LICENCE_TYPES,

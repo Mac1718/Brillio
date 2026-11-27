@@ -1,4 +1,4 @@
-import { Database, Menu, Moon, Sun, UploadCloud } from 'lucide-react'
+import { Menu, Moon, Sun, UploadCloud } from 'lucide-react'
 
 export default function Topbar({ title, dataset, theme, onToggleTheme, onMenu, onUpload, user }) {
   return (
@@ -14,15 +14,6 @@ export default function Topbar({ title, dataset, theme, onToggleTheme, onMenu, o
             : 'No assessment records yet'}
         </div>
       </div>
-
-      {dataset ? (
-        <div className="hidden items-center gap-2 rounded-full border px-3 py-1.5 md:flex" style={{ background: 'var(--panel)', borderColor: 'var(--border)' }}>
-          <Database size={13} style={{ color: 'var(--green)' }} />
-          <span className="max-w-[190px] truncate text-[11.5px] font-medium" title={dataset.fileName}>
-            {dataset.fileName}
-          </span>
-        </div>
-      ) : null}
 
       {user ? (
         <div className="hidden items-center gap-2 sm:flex">

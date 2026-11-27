@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, Boxes, FileSpreadsheet, PackageCheck, ShieldCheck, UploadCloud, UserCheck, Wallet } from 'lucide-react'
+import { ArrowRight, FileSpreadsheet, ShieldCheck, UploadCloud } from 'lucide-react'
 import KpiGrid from '../components/KpiGrid'
-import { Card, CardHeader, EmptyState, KpiCard, LinkAction, MissingNotice, PageHeader, SectionTitle, Segmented } from '../components/ui'
+import { Card, CardHeader, LinkAction, MissingNotice, PageHeader, SectionTitle, Segmented } from '../components/ui'
 import { useAuth } from '../auth/AuthContext'
 import { BarChartView, ChartFrame, DonutChart, NoChartData, TrendLineView } from '../components/charts'
 import {
@@ -12,21 +12,11 @@ import {
   departmentDistribution,
   hasField,
   purchaseTrend,
-  statusCounts,
   topAssets,
   warrantyStats,
 } from '../lib/analytics'
 import { downloadTemplate } from '../lib/exporter'
 import { formatCurrency, formatDate } from '../lib/format'
-
-const STATUS_COLORS = {
-  Available: 'var(--green)',
-  Assigned: 'var(--blue)',
-  Maintenance: 'var(--amber)',
-  Damaged: 'var(--red)',
-  Retired: 'var(--chart-6)',
-  Other: 'var(--chart-5)',
-}
 
 export default function Overview({ assets, dataset, settings, navigate, onSelect }) {
   const [granularity, setGranularity] = useState('year')
@@ -34,16 +24,7 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
   if (!dataset) return <Onboarding navigate={navigate} settings={settings} />
 
   const categories = categoryDistribution(assets)
-  const counts = statusCounts(assets)
-  const statusRows = ['Available', 'Assigned', 'Maintenance', 'Damaged', 'Retired', 'Other']
-    .map((name) => ({ name, value: counts[name] || 0 }))
-    .filter((row) => row.value > 0)
   const warranty = warrantyStats(assets, settings.warrantyAlertDays)
-  const warrantyRows = [
-    { name: 'Active', value: warranty.active },
-    { name: 'Expiring soon', value: warranty.expiring },
-    { name: 'Expired', value: warranty.expired },
-  ].filter((row) => row.value > 0)
   const allocation = allocationSummary(assets, dataset)
   const trend = purchaseTrend(assets, granularity)
   const brands = brandDistribution(assets)
@@ -79,25 +60,12 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
       ) : null}
 
       <SectionTitle hint={`Database · updated ${formatDate(dataset.importedAt)}`}>Asset Distribution</SectionTitle>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <ChartFrame title="Asset Distribution" subtitle="Asset count by category" height={276}>
+      <div className={`grid gap-4 ${allocation ? 'md:grid-cols-2' : ''}`}>
+        <ChartFrame title="Assets by Category" subtitle="Asset count by category" height={276}>
           {categories.length ? (
             <DonutChart data={categories} currency={settings.currency} centerLabel="assets" />
           ) : (
             <NoChartData message="No category values found." fields="Asset Type / Category column" />
-          )}
-        </ChartFrame>
-
-        <ChartFrame title="Status Overview" subtitle="Current lifecycle state" height={276}>
-          {statusRows.length ? (
-            <DonutChart
-              data={statusRows}
-              currency={settings.currency}
-              centerLabel="assets"
-              colors={statusRows.map((row) => STATUS_COLORS[row.name])}
-            />
-          ) : (
-            <NoChartData message="No status values found." fields="Status column" />
           )}
         </ChartFrame>
 
@@ -111,20 +79,7 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
               colors={['var(--chart-1)', 'var(--chart-7)']}
             />
           </ChartFrame>
-        ) : (
-          <ChartFrame title="Warranty Health" subtitle="Active vs expiring vs expired" height={276}>
-            {warrantyRows.length ? (
-              <DonutChart
-                data={warrantyRows}
-                currency={settings.currency}
-                centerLabel="in warranty"
-                colors={['var(--green)', 'var(--amber)', 'var(--red)']}
-              />
-            ) : (
-              <NoChartData message="No warranty dates found." fields="Warranty Expiry column" />
-            )}
-          </ChartFrame>
-        )}
+        ) : null}
       </div>
 
       <SectionTitle>Purchase &amp; Allocation Trends</SectionTitle>
@@ -260,19 +215,6 @@ function Onboarding({ navigate, settings }) {
         title="Fleet Overview"
         description="No assessment records available yet. Every statistic starts at zero and is calculated only from records you import or enter."
       />
-
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KpiCard label="Assessed assets" value="0" icon={Boxes} tone="brand" foot="No records yet" />
-        <KpiCard label="Assigned" value="0" icon={UserCheck} tone="blue" foot="No records yet" />
-        <KpiCard label="Available" value="0" icon={PackageCheck} tone="green" foot="No records yet" />
-        <KpiCard
-          label="Recorded value"
-          value={formatCurrency(0, settings?.currency || 'INR')}
-          icon={Wallet}
-          tone="green"
-          foot="No records yet"
-        />
-      </div>
 
       <Card className="overflow-hidden">
         <div className="grid gap-8 p-7 md:p-10 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">

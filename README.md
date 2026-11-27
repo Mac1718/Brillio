@@ -1,6 +1,6 @@
 # brillo — IT Assessment Management
 
-Enterprise IT assessment tracking: role-based access, Excel and manual assessment entry, vendor management with an interactive India map, and quarterly/yearly analytics derived from each record's own PO Date.
+Enterprise IT assessment tracking: role-based access, Excel and manual assessment entry, vendor management with an interactive 3D world map, per-vendor PDF records, and quarterly/yearly analytics derived from each record's own PO Date.
 
 ## Stack
 
@@ -50,6 +50,7 @@ NODE_ENV=production JWT_SECRET="$(openssl rand -hex 32)" npm start   # http://lo
 | View dashboard, assessments, vendors, reports | yes | yes | yes |
 | Excel import, manual add/edit/delete | yes | no | no |
 | Vendor create/edit/delete | yes | no | no |
+| Export a vendor record as PDF | yes | yes | yes |
 | Create users, manage users, assign roles | yes | no | no |
 | Access admin modules | yes | no | no |
 
@@ -60,8 +61,8 @@ Permissions are enforced by middleware on every protected API route (`server/aut
 | Table | Purpose |
 | --- | --- |
 | `users` | Account, bcrypt hash, role, active flag |
-| `vendors` | Vendor master with city/state (drives the map) |
-| `city_locations` | Cached coordinates for resolved vendor cities |
+| `vendors` | Vendor master with city/state/country (drives the globe) |
+| `city_locations` | Cached coordinates and country for resolved vendor cities |
 | `assessments` | One row per assessed asset with `po_date` and `assessment_year` / `assessment_quarter` derived from `po_date` |
 | `imports` | Import history: file, counts, duplicates, invalid rows, warnings |
 | `import_sheets` | Supporting worksheets (support tickets, maintenance) from the latest workbook |
@@ -75,14 +76,22 @@ Permissions are enforced by middleware on every protected API route (`server/aut
 
 The Cost Q1–Q4, Total Budget FY, Spend FY, Savings and Excess fields are recorded amounts and are never recalculated from the PO Date.
 
-## Vendor map and city resolution
+## Global vendor map and city resolution
 
-The India map is database-driven. Every distinct city/state in the vendor master is resolved server-side against a bundled GeoNames dataset of Indian populated places (all towns with a population of 1,000+ plus every administrative seat, with alternate names such as Bangalore/Bengaluru). Resolved coordinates are cached in `city_locations`, so a city is resolved once and reused.
+The globe is database-driven. Every distinct city/state/country in the vendor master is resolved server-side and the result is cached in `city_locations`, so a city is resolved once and reused.
 
+- Indian cities use the bundled GeoNames India dataset (all towns with a population of 1,000+ plus every administrative seat, with alternate names such as Bangalore/Bengaluru).
+- Cities elsewhere use the bundled `country-state-city` dataset (every country, state/province and ~148k cities). A supplied country narrows the match, and a state/province picks the right city when a name repeats (Springfield, Washington…). When nothing matches, the vendor stays under Unmapped Locations instead of being pinned at a guess.
+- Country names and ISO codes come from `world-countries`; country borders (Natural Earth, via `world-atlas`) are used only as a fallback for coordinates that do not carry a country.
 - Alias spellings resolve to one canonical city, so Bangalore and Bengaluru share a single marker and combined vendor count.
-- A state is used to disambiguate repeated city names; a city in the wrong state is left unmapped for Admin review rather than pinned at a guess.
-- Vendors with no city/state, or a city that cannot be resolved, appear under Unmapped Locations until an Admin corrects them.
-- Adding or editing a vendor resolves its city immediately; deleting the last vendor in a city removes its marker. No hardcoded city list exists in the frontend.
+- Vendors with no city, or a city that cannot be resolved, appear under Unmapped Locations until an Admin corrects them.
+- Adding or editing a vendor resolves its city immediately; deleting the last vendor in a city removes its marker. No hardcoded city or country coordinates exist in the frontend.
+
+The map data file at `public/world-countries.topojson` is generated from the installed datasets with `npm run build:world-map` (the server also reads the same datasets directly).
+
+## Vendor PDF records
+
+`GET /api/vendors/:id/pdf` renders that vendor's complete record with pdfmake: contact details, full address, country, city/state, resolved coordinates, category, notes, linked assessments, linked software licences and the source workbooks the assessments came from. The document carries the Brillio header, a generated date and time, a confidential footer and page numbers, and flows onto further pages for long records. The download is named `VendorName_Country.pdf` (with an ASCII fallback alongside the UTF-8 filename) and is available from each vendor row and from its expanded detail panel. Every export is generated from the database for that one vendor, never from the row currently on screen.
 
 Accepted date inputs: real Excel date cells, Excel serial numbers, `YYYY-MM-DD`, and `DD/MM/YYYY` / `DD-MM-YYYY` text (day-first), plus `DD Mon YYYY`.
 
@@ -106,6 +115,7 @@ GET    /api/assessments            POST   /api/assessments      PATCH /api/asses
 GET    /api/assessments/filters    GET    /api/assessments/years     GET /api/assessments/imports
 POST   /api/assessments/import/preview    POST /api/assessments/import/commit
 GET    /api/vendors                POST   /api/vendors          PATCH /api/vendors/:id  DELETE /api/vendors/:id
+GET    /api/vendors/:id/pdf        (individual vendor record PDF)
 GET    /api/software               POST   /api/software         PATCH /api/software/:id  DELETE /api/software/:id
 POST   /api/software/import/preview       POST /api/software/import/commit       GET /api/software/template
 GET    /api/analytics              GET    /api/dataset
@@ -152,7 +162,7 @@ server/            Express API
   routes/          auth, users, assessments, vendors, analytics, dataset
 src/               React app
   auth/            Session context
-  components/      Sidebar, Topbar, IndiaMap, ImportPanel, tables
+  components/      Sidebar, Topbar, WorldMap, ImportPanel, tables
   pages/           Login, Overview, Assessments, Analytics, Vendors, Users, …
-  lib/             API client, record mapping, field synonyms, city coordinates
+  lib/             API client, record mapping, field synonyms
 ```

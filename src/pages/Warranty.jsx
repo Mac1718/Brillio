@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ShieldCheck, Timer, Wrench } from 'lucide-react'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, MissingNotice, PageHeader, SectionTitle, Segmented } from '../components/ui'
 import { BarChartView, ChartFrame, DonutChart, NoChartData } from '../components/charts'
-import { hasField, maintenanceSummary, ticketSummary, warrantyStats, worksheetMaintenance, isHighPriority } from '../lib/analytics'
+import { hasField, maintenanceSummary, ticketSummary, unitsOf, warrantyStats, worksheetMaintenance, isHighPriority } from '../lib/analytics'
 import { formatCurrency, formatDate } from '../lib/format'
 import { repairGroup, warrantyState } from '../lib/normalize'
 
@@ -20,6 +20,7 @@ const daysLeft = (date) => {
 export default function Warranty({ assets, dataset, settings, tickets, maintenanceRecords = [], navigate, onSelect }) {
   const [view, setView] = useState('all')
   const stats = warrantyStats(assets, settings.warrantyAlertDays)
+  const totalUnits = assets.reduce((count, asset) => count + unitsOf(asset), 0)
   const hasWarranty = hasField(dataset, 'warrantyEnd') || assets.some((asset) => asset.warrantyEnd)
   const donut = [
     { name: 'Active', value: stats.active },
@@ -65,7 +66,7 @@ export default function Warranty({ assets, dataset, settings, tickets, maintenan
           value={stats.active}
           icon={ShieldCheck}
           tone="green"
-          foot={`${assets.length ? Math.round((stats.active / assets.length) * 100) : 0}% of assets`}
+          foot={`${totalUnits ? Math.round((stats.active / totalUnits) * 100) : 0}% of assets`}
         />
         <KpiCard label="Expiring soon" value={stats.expiring} icon={Timer} tone="amber" foot={`within ${settings.warrantyAlertDays} days`} />
         <KpiCard
@@ -73,7 +74,7 @@ export default function Warranty({ assets, dataset, settings, tickets, maintenan
           value={stats.expired}
           icon={ShieldCheck}
           tone="red"
-          foot={`${assets.length ? Math.round((stats.expired / assets.length) * 100) : 0}% of assets`}
+          foot={`${totalUnits ? Math.round((stats.expired / totalUnits) * 100) : 0}% of assets`}
         />
         <KpiCard
           label="Maintenance spend"

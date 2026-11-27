@@ -5,7 +5,6 @@ import {
   Cpu,
   FileText,
   LayoutDashboard,
-  Laptop,
   LogOut,
   Package,
   Settings,
@@ -16,7 +15,6 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import { formatDate } from '../lib/format'
 
 const NAV_GROUPS = [
   {
@@ -26,7 +24,6 @@ const NAV_GROUPS = [
       { id: 'assessments', label: 'Assessment Records', icon: ClipboardList },
       { id: 'analytics', label: 'Quarterly Analytics', icon: BarChart3 },
       { id: 'inventory', label: 'Asset Inventory', icon: Table },
-      { id: 'devices', label: 'Desktop & Laptop', icon: Laptop },
       { id: 'hardware', label: 'Hardware Components', icon: Cpu },
     ],
   },
@@ -56,7 +53,6 @@ const ROLE_LABEL = { admin: 'Administrator', manager: 'Manager', user: 'Read-onl
 export default function Sidebar({
   page,
   onNavigate,
-  dataset,
   assetCount,
   recordCount,
   isAdmin,
@@ -119,30 +115,6 @@ export default function Sidebar({
         </nav>
 
         <div className="sidebar-footer">
-          {dataset ? (
-            <button type="button" className="sidebar-dataset w-full text-left" onClick={() => onNavigate(isAdmin ? 'upload' : 'assessments')}>
-              <div className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: 'var(--brand-dot)' }} />
-                <span className="truncate text-[11px] font-medium uppercase tracking-[0.08em]" style={{ color: 'var(--sidebar-muted)' }}>
-                  Assessment database
-                </span>
-              </div>
-              <div className="mt-1.5 truncate text-[12px] font-medium text-white" title={dataset.fileName}>
-                {dataset.fileName}
-              </div>
-              <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--sidebar-muted)' }}>
-                {recordCount} records · {assetCount} units · {formatDate(dataset.importedAt)}
-              </div>
-            </button>
-          ) : (
-            <div className="w-full rounded-[11px] px-3 py-2.5" style={{ background: 'var(--sidebar-2)', border: '1px dashed var(--sidebar-line)' }}>
-              <div className="text-[12px] font-medium text-white">No records yet</div>
-              <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--sidebar-muted)' }}>
-                {isAdmin ? 'Upload Excel or add a record' : 'Waiting for an administrator'}
-              </div>
-            </div>
-          )}
-
           <div className="sidebar-user">
             <div className="min-w-0 flex-1">
               <div className="truncate text-[12px] font-medium text-white" title={user?.name}>{user?.name}</div>

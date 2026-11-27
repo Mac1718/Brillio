@@ -4,9 +4,7 @@ import Topbar from './components/Topbar'
 import AssetDrawer from './components/AssetDrawer'
 import Overview from './pages/Overview'
 import InventoryPage from './pages/InventoryPage'
-import Devices from './pages/Devices'
 import Hardware from './pages/Hardware'
-import Departments from './pages/Departments'
 import Warranty from './pages/Warranty'
 import Costs from './pages/Costs'
 import Reports from './pages/Reports'
@@ -24,16 +22,16 @@ import { datasetFromRecords, recordToAsset } from './lib/records'
 import { buildMaintenance, buildTickets } from './lib/normalize'
 import { api } from './lib/api'
 import { useAuth } from './auth/AuthContext'
+import Departments from './pages/Departments'
 
 const TITLES = {
   overview: 'Overview',
   assessments: 'Assessment Records',
   analytics: 'Quarterly & Yearly Analytics',
   inventory: 'Asset Inventory',
-  devices: 'Desktop & Laptop Management',
   hardware: 'Hardware Components',
-  departments: 'Department Analytics',
   warranty: 'Warranty & Maintenance',
+  departments: 'Department Analytics',
   costs: 'Cost & Purchase Analytics',
   reports: 'Reports',
   vendors: 'Vendors',
@@ -190,10 +188,9 @@ export default function App() {
       )
     }
     if (page === 'inventory') return <InventoryPage {...pageProps} />
-    if (page === 'devices') return <Devices {...pageProps} />
     if (page === 'hardware') return <Hardware {...pageProps} />
-    if (page === 'departments') return <Departments {...pageProps} />
     if (page === 'warranty') return <Warranty {...pageProps} />
+    if (page === 'departments') return <Departments {...pageProps} />
     if (page === 'costs') return <Costs {...pageProps} />
     if (page === 'reports') return <Reports {...pageProps} />
     return <Overview {...pageProps} />
@@ -204,7 +201,6 @@ export default function App() {
       <Sidebar
         page={page}
         onNavigate={navigate}
-        dataset={dataset}
         assetCount={assets.length}
         recordCount={records.length}
         isAdmin={isAdmin}

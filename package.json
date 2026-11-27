@@ -10,22 +10,28 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "migrate": "node --env-file-if-exists=.env server/migrate-cli.js",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:world-map": "node scripts/build-world-map.mjs",
+    "test:api": "node --test qa/api.test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
     "cookie-parser": "^1.4.7",
+    "country-state-city": "^3.2.0",
     "express": "^4.21.2",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
     "lucide-react": "^0.468.0",
     "multer": "^2.0.2",
+    "pdfmake": "^0.3.15",
     "pg": "^8.16.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-simple-maps": "^5.0.5",
     "recharts": "^2.13.3",
     "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2",
+    "world-countries": "^5.1.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

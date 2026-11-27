@@ -87,9 +87,13 @@ export default function Analytics({ refreshKey = 0, settings }) {
     () => (data?.byStatus || []).map((row) => ({ name: row.name, value: row.value })),
     [data],
   )
+  // Only chart what the uploaded records actually contain: a status or
+  // completion series that is entirely zero carries no information.
+  const hasCompleted = (totals?.completed || 0) > 0
+  const hasStatusBreakdown = statusChart.length > 1
 
   const financial = data?.financial
-  const currency = 'INR'
+  const currency = settings?.currency || 'INR'
   const spendShare = financial?.totals?.budget
     ? Math.round((financial.totals.spend / financial.totals.budget) * 100)
     : null
@@ -205,44 +209,13 @@ export default function Analytics({ refreshKey = 0, settings }) {
 
       {hasFiltered ? (
         <>
-          <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mb-4 grid gap-3 sm:grid-cols-3">
             <KpiCard label="Total Assessments" value={totals.total} tone="brand" icon={ClipboardList} foot={`${data.activeYear || 'All years'}${filters.quarter ? ` · ${filters.quarter}` : ''}`} />
             <KpiCard label="Completed" value={totals.completed} tone="green" icon={CheckCircle2} foot={totals.completionRate != null ? `${totals.completionRate}% completion` : '—'} />
             <KpiCard label="Pending" value={totals.pending} tone="amber" icon={Clock} foot={`${totals.inProgress} in progress`} />
-            <KpiCard label="Vendors / Cities" value={`${totals.vendors} / ${totals.cities}`} tone="neutral" icon={MapPin} foot={totals.span ? `${totals.span.from}–${totals.span.to}` : '—'} />
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-4">
-            {data.quarters.map((quarter) => (
-              <Card key={quarter.quarter} className="p-4">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.08em] faint">{quarter.quarter}</div>
-                    <div className="mt-0.5 text-[10.5px] faint">{QUARTER_RANGES[quarter.quarter]}</div>
-                  </div>
-                  <span className="text-[10px] font-semibold" style={{ color: quarter.total ? 'var(--accent)' : 'var(--text-3)' }}>
-                    {quarter.completionRate != null ? `${quarter.completionRate}%` : '—'}
-                  </span>
-                </div>
-                <div className="mono mt-3 text-[24px] font-semibold tracking-[-0.02em]">{quarter.total}</div>
-                <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--panel-2)' }}>
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${quarter.total ? (quarter.completed / quarter.total) * 100 : 0}%`,
-                      background: 'var(--accent)',
-                    }}
-                  />
-                </div>
-                <div className="mt-2 flex justify-between text-[10.5px] faint">
-                  <span>{quarter.completed} completed</span>
-                  <span>{quarter.pending} pending</span>
-                </div>
-              </Card>
-            ))}
-          </div>
-
-          <div className="mt-4 grid gap-4 xl:grid-cols-2">
+          <div className="grid gap-4 xl:grid-cols-2">
             <Card>
               <CardHeader title="Quarter Comparison" subtitle="Assessments per quarter for the selected filters" />
               <div className="h-[260px] p-3">
@@ -253,9 +226,9 @@ export default function Analytics({ refreshKey = 0, settings }) {
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
                     <Tooltip {...chartTooltip} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Bar dataKey="Total" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="Completed" fill="var(--chart-4)" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="Pending" fill="var(--chart-8)" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="Total" name="Total" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
+                    {hasStatusBreakdown ? <Bar dataKey="Pending" name="Pending" fill="var(--chart-8)" radius={[4, 4, 0, 0]} /> : null}
+                    {hasCompleted ? <Bar dataKey="Completed" name="Completed" fill="var(--chart-4)" radius={[4, 4, 0, 0]} /> : null}
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -273,7 +246,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
                       <Tooltip {...chartTooltip} />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
                       <Bar dataKey="Total" fill="var(--chart-2)" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="Completed" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
+                      {hasCompleted ? <Bar dataKey="Completed" fill="var(--chart-4)" radius={[4, 4, 0, 0]} /> : null}
                     </BarChart>
                   </ResponsiveContainer>
                 ) : <div className="grid h-full place-items-center text-[12px] faint">No dated records</div>}
@@ -281,7 +254,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
             </Card>
 
             <Card>
-              <CardHeader title="Completion Trend" subtitle={`Assessments by PO Date month in ${data.activeYear ?? 'the selected year'}`} />
+              <CardHeader title="Assessments by PO Date Month" subtitle={`Monthly volume in ${data.activeYear ?? 'the selected year'}`} />
               <div className="h-[250px] p-3">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={data.monthly}>
@@ -291,12 +264,13 @@ export default function Analytics({ refreshKey = 0, settings }) {
                     <Tooltip {...chartTooltip} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Line type="monotone" dataKey="total" name="Assessed" stroke="var(--chart-1)" strokeWidth={2} dot={{ r: 2.5 }} />
-                    <Line type="monotone" dataKey="completed" name="Completed" stroke="var(--chart-4)" strokeWidth={2} dot={{ r: 2.5 }} />
+                    {hasCompleted ? <Line type="monotone" dataKey="completed" name="Completed" stroke="var(--chart-4)" strokeWidth={2} dot={{ r: 2.5 }} /> : null}
                   </LineChart>
                 </ResponsiveContainer>
               </div>
             </Card>
 
+            {hasStatusBreakdown ? (
             <Card>
               <CardHeader title="Status Distribution" subtitle="Across the current filters" />
               <div className="h-[250px] p-3">
@@ -315,6 +289,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
                 ) : <div className="grid h-full place-items-center text-[12px] faint">No records</div>}
               </div>
             </Card>
+            ) : null}
           </div>
 
           <div className="mt-4 grid gap-4 xl:grid-cols-3">
@@ -468,38 +443,6 @@ export default function Analytics({ refreshKey = 0, settings }) {
               </div>
             </Card>
           )}
-
-          <Card className="mt-4">
-            <CardHeader title="Quarterly Summary Table" subtitle="Assessments, completion and value by PO Date quarter" />
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Quarter</th>
-                    <th>Period</th>
-                    <th className="text-right">Total</th>
-                    <th className="text-right">Completed</th>
-                    <th className="text-right">Pending</th>
-                    <th className="text-right">In progress</th>
-                    <th className="text-right">Completion</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.quarters.map((row) => (
-                    <tr key={row.quarter}>
-                      <td className="font-medium">{row.quarter}</td>
-                      <td className="faint">{QUARTER_RANGES[row.quarter]}</td>
-                      <td className="mono text-right">{row.total}</td>
-                      <td className="mono text-right">{row.completed}</td>
-                      <td className="mono text-right">{row.pending}</td>
-                      <td className="mono text-right">{row.inProgress}</td>
-                      <td className="mono text-right">{row.completionRate != null ? `${row.completionRate}%` : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
         </>
       ) : null}
     </div>

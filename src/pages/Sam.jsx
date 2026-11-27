@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowDownUp, Boxes, CalendarClock, Download, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
+import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
 import SamImportPanel from '../components/SamImportPanel'
 import { api, toQueryString } from '../lib/api'
 import { useAuth } from '../auth/AuthContext'
@@ -152,7 +153,9 @@ function SoftwareForm({ initial, statuses, onClose, onSaved, notify }) {
 export default function Sam({ notify, refreshKey = 0 }) {
   const { isAdmin } = useAuth()
   const [items, setItems] = useState([])
-  const [summary, setSummary] = useState({ total: 0, active: 0, expired: 0, expiring30: 0 })
+  const [summary, setSummary] = useState({ total: 0, active: 0, expired: 0, expiring30: 0, unknown: 0 })
+  const [byVendor, setByVendor] = useState([])
+  const [expiryTrend, setExpiryTrend] = useState([])
   const [statuses, setStatuses] = useState(STATUSES)
   const [filters, setFilters] = useState({ search: '', softwareStatus: '', sort: 'expiry-asc' })
   const [loading, setLoading] = useState(true)
@@ -167,6 +170,8 @@ export default function Sam({ notify, refreshKey = 0 }) {
       const data = await api.get(`/software${toQueryString(filters)}`)
       setItems(data.items)
       setSummary(data.summary)
+      setByVendor(data.byVendor || [])
+      setExpiryTrend(data.expiryTrend || [])
       setStatuses(data.filters?.statuses?.length ? data.filters.statuses : STATUSES)
     } catch (err) {
       setError(err.message)
@@ -218,11 +223,43 @@ export default function Sam({ notify, refreshKey = 0 }) {
       />
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Total Software" value={summary.total} tone="brand" icon={Boxes} foot="All SAM records" />
+        <KpiCard label="Total Software" value={summary.total} tone="brand" icon={Boxes} foot={hasFilters ? 'Matching current filters' : 'All SAM records'} />
         <KpiCard label="Active Software" value={summary.active} tone="green" icon={Boxes} foot="Expire date more than 30 days away" />
         <KpiCard label="Expired Software" value={summary.expired} tone="red" icon={ShieldAlert} foot={summary.expired ? 'Expire date has passed' : 'Nothing expired'} />
         <KpiCard label="Expiring Soon" value={summary.expiring30} tone="amber" icon={CalendarClock} foot="Expires today or within 30 days" />
       </div>
+
+      {items.length ? (
+        <div className="mb-4 grid gap-4 lg:grid-cols-2">
+          <ChartFrame
+            title="Software Vendor Distribution"
+            subtitle={
+              byVendor.length
+                ? `${byVendor.length} vendor${byVendor.length === 1 ? '' : 's'} in view · top ${Math.min(8, byVendor.length)} shown`
+                : 'No vendor values in view'
+            }
+            height={280}
+          >
+            {byVendor.length ? (
+              <BarChartView data={byVendor.slice(0, 8)} horizontal name="Licences" />
+            ) : (
+              <NoChartData message="No software vendor values were recorded for these records." fields="Software Vendor column" />
+            )}
+          </ChartFrame>
+
+          <ChartFrame
+            title="Software Expiry Trend"
+            subtitle="Records by expire-date month"
+            height={280}
+          >
+            {expiryTrend.length ? (
+              <TrendLineView data={expiryTrend} dataKey="value" name="Records" />
+            ) : (
+              <NoChartData message="No expire dates available for these records." fields="Expire Date column" />
+            )}
+          </ChartFrame>
+        </div>
+      ) : null}
 
       <Card className="mb-4">
         <div className="filter-bar">
