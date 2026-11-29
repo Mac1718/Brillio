@@ -1,123 +1,28 @@
-import { createRequire } from 'node:module'
+import {
+  preparePdf,
+  pdfMake,
+  BRAND,
+  INK,
+  BODY,
+  MUTED,
+  SOFT,
+  text,
+  oneLine,
+  formatDate,
+  cell,
+  sectionTitle,
+  detailTable,
+  dataTable,
+  corporateDocument,
+} from './pdfTemplate.js'
 
 /**
  * Individual vendor record PDF.
  *
- * Rendered server-side with pdfmake so the download contains the complete
- * record (not just what the current table shows), works for every vendor, and
- * keeps the private data inside the authenticated API. Roboto is embedded by
- * pdfmake, which covers accented Latin, Greek and Cyrillic addresses without
- * replacing characters.
+ * Built through the shared corporate template so the vendor download matches
+ * every other exported record exactly, and keeps the private data inside the
+ * authenticated API.
  */
-const require = createRequire(import.meta.url)
-const pdfMake = require('pdfmake')
-
-let fontsReady = false
-function fonts() {
-  if (!fontsReady) {
-    pdfMake.addFonts(require('pdfmake/fonts/Roboto.js'))
-    pdfMake.setLocalAccessPolicy((file) => /pdfmake[\\/]fonts[\\/]Roboto/.test(file))
-    // The document never embeds remote resources.
-    pdfMake.setUrlAccessPolicy(() => false)
-    fontsReady = true
-  }
-}
-
-const BRAND = '#0c7f36'
-const INK = '#0b100c'
-const BODY = '#1f2a22'
-const MUTED = '#6b776d'
-const LINE = '#dfe6dd'
-const SOFT = '#f4f8f3'
-
-const text = (value, fallback = 'Not recorded') => {
-  if (value === null || value === undefined) return fallback
-  const cleaned = String(value).replace(/\r\n/g, '\n').trim()
-  return cleaned || fallback
-}
-
-const oneLine = (value, fallback = 'Not recorded') => text(value, fallback).replace(/\s*\n\s*/g, ', ')
-
-const formatDate = (value) => {
-  if (!value) return 'Not recorded'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'UTC',
-    timeZoneName: 'short',
-  })
-}
-
-const sectionTitle = (label) => ({
-  margin: [0, 11, 0, 5],
-  stack: [
-    { text: label.toUpperCase(), fontSize: 8, bold: true, color: BRAND, characterSpacing: 1.1 },
-    { canvas: [{ type: 'line', x1: 0, y1: 3, x2: 515, y2: 3, lineWidth: 0.7, lineColor: LINE }] },
-  ],
-})
-
-const detailTable = (rows) => ({
-  table: {
-    widths: [140, '*'],
-    body: rows.map(([label, value]) => [
-      { text: label, fontSize: 8.5, color: MUTED, fillColor: SOFT, margin: [7, 3.6, 7, 3.6] },
-      { text: value, fontSize: 9, color: BODY, margin: [9, 3.6, 8, 3.6] },
-    ]),
-  },
-  layout: {
-    hLineWidth: () => 0.5,
-    vLineWidth: () => 0,
-    hLineColor: () => LINE,
-    paddingLeft: () => 0,
-    paddingRight: () => 0,
-    paddingTop: () => 0,
-    paddingBottom: () => 0,
-  },
-  dontBreakRows: true,
-})
-
-const dataTable = (headers, rows) => {
-  if (!rows.length) return { text: 'None recorded', fontSize: 8.5, color: MUTED, italics: true }
-  return {
-    table: {
-      headerRows: 1,
-      widths: headers.map((header) => header.width),
-      body: [
-        headers.map((header) => ({
-          text: header.label,
-          fontSize: 7.6,
-          bold: true,
-          color: '#ffffff',
-          fillColor: INK,
-          margin: [6, 5, 6, 5],
-        })),
-        ...rows,
-      ],
-    },
-    layout: {
-      hLineWidth: (index, node) => (index === 0 || index === 1 || index === node.table.body.length ? 0.5 : 0.25),
-      vLineWidth: () => 0,
-      hLineColor: () => LINE,
-      fillColor: (rowIndex) => (rowIndex === 0 ? null : rowIndex % 2 === 0 ? SOFT : null),
-      paddingLeft: () => 4,
-      paddingRight: () => 4,
-      paddingTop: () => 4,
-      paddingBottom: () => 4,
-    },
-  }
-}
-
-const cell = (value, options = {}) => ({
-  text: oneLine(value, '—'),
-  fontSize: 8,
-  color: BODY,
-  ...options,
-})
 
 function buildDocument(vendor, location, assessments, software, documents) {
   const generated = formatDate(new Date().toISOString())
@@ -155,6 +60,7 @@ function buildDocument(vendor, location, assessments, software, documents) {
   }
 
   const details = detailTable([
+    ['Vendor record ID', text(vendor.id)],
     ['Vendor / company', text(vendor.name)],
     ['Category', text(vendor.category)],
     ['Contact person', text(vendor.contactPerson)],
@@ -192,65 +98,16 @@ function buildDocument(vendor, location, assessments, software, documents) {
     cell(row.rows ? `${row.rows} rows` : ''),
   ])
 
-  return {
-    pageSize: 'A4',
-    pageMargins: [40, 74, 40, 56],
-    info: {
-      title: `${vendor.name} — Vendor Record`,
-      author: 'Brillio',
-      subject: 'Vendor master record',
-      creator: 'Brillio IT Assessment',
-    },
-    defaultStyle: { font: 'Roboto', fontSize: 9, color: BODY, lineHeight: 1.3 },
-    header: (currentPage) => ({
-      margin: [40, 22, 40, 0],
-      stack: [
-        {
-          columns: [
-            {
-              width: '*',
-              stack: [
-                { text: 'BRILLIO', fontSize: 15, bold: true, color: INK, characterSpacing: 2.4 },
-                { text: 'IT ASSESSMENT · VENDOR MASTER', fontSize: 7, color: MUTED, characterSpacing: 1.4, margin: [0, 1, 0, 0] },
-              ],
-            },
-            {
-              width: 'auto',
-              stack: [
-                { text: 'VENDOR RECORD', fontSize: 8, bold: true, color: BRAND, alignment: 'right', characterSpacing: 1 },
-                { text: `Generated ${generated}`, fontSize: 7.5, color: MUTED, alignment: 'right', margin: [0, 2, 0, 0] },
-              ],
-            },
-          ],
-        },
-        { canvas: [{ type: 'line', x1: 0, y1: 10, x2: 515, y2: 10, lineWidth: 1, lineColor: LINE }] },
-        ...(currentPage > 1
-          ? [{ text: text(vendor.name), fontSize: 8, color: MUTED, margin: [0, 6, 0, 0] }]
-          : []),
-      ],
-    }),
-    footer: (currentPage, pageCount) => ({
-      margin: [40, 14, 40, 0],
-      stack: [
-        { canvas: [{ type: 'line', x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 0.7, lineColor: LINE }] },
-        {
-          margin: [0, 6, 0, 0],
-          columns: [
-            { text: 'Confidential — Brillio internal vendor record', fontSize: 7, color: MUTED },
-            { text: `Page ${currentPage} of ${pageCount}`, fontSize: 7.5, color: MUTED, alignment: 'right' },
-          ],
-        },
-      ],
-    }),
+  return corporateDocument({
+    title: text(vendor.name),
+    subtitle: text(vendor.category, 'Vendor'),
+    subject: 'Vendor master record',
+    docType: 'Vendor record',
+    recordLabel: text(vendor.name),
+    generated,
+    disclaimer:
+      'This document contains vendor master data held by Brillio. Share it only with people authorised to view vendor records.',
     content: [
-      { text: text(vendor.name), fontSize: 21, bold: true, color: INK, lineHeight: 1.15 },
-      {
-        text: text(vendor.category, 'Vendor'),
-        fontSize: 9,
-        color: BRAND,
-        bold: true,
-        margin: [0, 5, 0, 14],
-      },
       {
         table: { widths: ['*', 20, '*'], body: [[contactBlock, { text: '' }, locationBlock]] },
         layout: 'noBorders',
@@ -319,31 +176,13 @@ function buildDocument(vendor, location, assessments, software, documents) {
         ],
       },
 
-      {
-        margin: [0, 14, 0, 0],
-        table: {
-          widths: ['*'],
-          body: [
-            [
-              {
-                text: 'This document contains vendor master data held by Brillio. Share it only with people authorised to view vendor records.',
-                fontSize: 7.6,
-                color: MUTED,
-                fillColor: SOFT,
-                margin: [10, 7, 10, 7],
-              },
-            ],
-          ],
-        },
-        layout: 'noBorders',
-      },
     ].filter(Boolean),
-  }
+  })
 }
 
 /** Build the PDF buffer for one vendor record. */
 export async function renderVendorPdf(vendor, location, assessments, software, documents) {
-  fonts()
+  preparePdf()
   const document = buildDocument(vendor, location, assessments, software, documents)
   const pdf = pdfMake.createPdf(document)
   return pdf.getBuffer()

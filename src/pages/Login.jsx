@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 
@@ -24,6 +24,42 @@ export default function Login() {
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
+  const videoRef = useRef(null)
+
+  // Muted looping background video. If it cannot play (unsupported codec,
+  // autoplay blocked, offline), the still poster underneath stays visible.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return undefined
+
+    const tryPlay = () => {
+      if (document.visibilityState === 'hidden') return
+      const attempt = video.play()
+      if (attempt?.catch) attempt.catch(() => {})
+    }
+    // Retry once the file is buffered, on the first user gesture (covers
+    // browsers that refuse autoplay) and when the tab becomes visible again.
+    tryPlay()
+    video.addEventListener('canplay', tryPlay)
+    document.addEventListener('visibilitychange', tryPlay)
+    document.addEventListener('pointerdown', tryPlay, { once: true })
+    document.addEventListener('keydown', tryPlay, { once: true })
+
+    // Browsers without an H.264 decoder fail silently instead of firing
+    // `error`, which would leave a blank band. Fall back to the still frame.
+    const decodeCheck = window.setTimeout(() => {
+      if (!video.videoWidth) video.classList.add('is-hidden')
+    }, 7000)
+
+    return () => {
+      window.clearTimeout(decodeCheck)
+      video.removeEventListener('canplay', tryPlay)
+      document.removeEventListener('visibilitychange', tryPlay)
+      document.removeEventListener('pointerdown', tryPlay)
+      document.removeEventListener('keydown', tryPlay)
+      video.pause()
+    }
+  }, [])
 
   const set = (key) => (event) => {
     setForm((prev) => ({ ...prev, [key]: event.target.value }))
@@ -54,20 +90,46 @@ export default function Login() {
 
   return (
     <div className="login-shell">
-      <div className="login-bg" aria-hidden="true">
+      <div className="login-photo" aria-hidden="true" />
+      <video
+        ref={videoRef}
+        className="login-video"
+        aria-hidden="true"
+        tabIndex={-1}
+        autoPlay
+        loop
+        muted
+        playsInline
+        preload="auto"
+        poster="/login/williams-f1.webp"
+        onError={(event) => { event.currentTarget.classList.add('is-hidden') }}
+      >
+        <source src="/login/williams-racing-2025.mp4" type="video/mp4" />
+      </video>
+      <div className="login-shade" aria-hidden="true" />
+      <div className="login-veil" aria-hidden="true">
+        <span className="login-speedlines" />
+        <span className="login-speedlines login-speedlines-b" />
         <span className="login-glow login-glow-a" />
         <span className="login-glow login-glow-b" />
-        <span className="login-ring login-ring-a" />
-        <span className="login-ring login-ring-b" />
-        <span className="login-line" />
       </div>
 
       <header className="login-top">
-        <BrandWordmark className="login-wordmark" />
-        <span className="login-top-meta">IT Assessment Management</span>
+        <div className="login-brand">
+          <BrandWordmark className="login-wordmark" />
+          <span className="login-brand-divider" aria-hidden="true" />
+          <span className="login-top-meta">IT Assessment Management</span>
+        </div>
+        <span className="login-telemetry" aria-hidden="true">
+          <i className="login-tel-dot" />
+          Secure access
+          <span className="login-tel-sep" />
+          Encrypted session
+        </span>
       </header>
 
       <main className="login-main">
+        <div className="login-col">
         <section className="login-card" aria-labelledby="login-title">
           <span className="login-eyebrow">
             <ShieldCheck size={13} strokeWidth={1.9} />
@@ -164,6 +226,7 @@ export default function Login() {
           <ShieldCheck size={13} strokeWidth={1.9} aria-hidden="true" />
           Role-based access · Secure sessions · Hashed passwords
         </p>
+        </div>
       </main>
 
       <footer className="login-footer">

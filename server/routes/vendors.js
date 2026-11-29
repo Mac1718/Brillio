@@ -4,31 +4,53 @@ import { one, query, tx } from '../db.js'
 import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
 import { normalizeVendorName } from '../lib/vendors.js'
+import { normalizePlace } from '../lib/geocode.js'
 import { resolveLocation, resolveLocations } from '../lib/locations.js'
-import { renderVendorPdf, vendorPdfFilename } from '../lib/vendorPdf.js'
+import { recordDeletion } from '../lib/recycleBin.js'
+import { vendorPdfFilename } from '../lib/vendorPdf.js'
+import { loadVendorPdfBundle } from '../lib/vendorPdfData.js'
 
 const router = express.Router()
 router.use(authenticate)
 
-const shape = (row) => ({
-  id: row.id,
-  name: row.name,
-  city: row.city,
-  state: row.state,
-  country: row.country,
-  address: row.address,
-  contactPerson: row.contact_person,
-  email: row.email,
-  phone: row.phone,
-  category: row.category,
-  notes: row.notes,
-  // A city is enough to place a vendor: many countries have no state/province
-  // in the address, and the country disambiguates repeated city names.
-  hasLocation: Boolean(String(row.city || '').trim()),
-  assessmentCount: row.assessment_count != null ? Number(row.assessment_count) : undefined,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-})
+// A postal code is not a column of its own: when the address ends with one it
+// is surfaced for search, otherwise the field simply stays absent.
+const POSTAL_RE = /\b(\d{5,6}(?:-\d{4})?)\b(?!.*\b\d{5,6}(?:-\d{4})?\b)/
+const postalCodeOf = (address) => {
+  const match = POSTAL_RE.exec(String(address || ''))
+  return match ? match[1] : null
+}
+
+const assetCountOf = (row) => Number(row?.assessment_count || 0) + Number(row?.software_count || 0)
+
+const shape = (row) => {
+  const assets = row.assessment_count != null || row.software_count != null ? assetCountOf(row) : undefined
+  return {
+    id: row.id,
+    name: row.name,
+    city: row.city,
+    state: row.state,
+    country: row.country,
+    address: row.address,
+    postalCode: postalCodeOf(row.address),
+    contactPerson: row.contact_person,
+    email: row.email,
+    phone: row.phone,
+    category: row.category,
+    notes: row.notes,
+    // A city is enough to place a vendor: many countries have no state/province
+    // in the address, and the country disambiguates repeated city names.
+    hasLocation: Boolean(String(row.city || '').trim()),
+    assessmentCount: row.assessment_count != null ? Number(row.assessment_count) : undefined,
+    softwareCount: row.software_count != null ? Number(row.software_count) : undefined,
+    assetCount: assets,
+    // Status is derived, never stored: a vendor is active while at least one
+    // assessment or licence still references it.
+    status: assets == null ? undefined : assets > 0 ? 'active' : 'inactive',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
 
 const text = (value, max = 300) => {
   if (value == null) return null
@@ -57,29 +79,36 @@ router.get('/', async (req, res, next) => {
     const params = []
     const search = String(req.query.search || '').trim().toLowerCase()
     if (search) {
-      clauses.push('(LOWER(name) LIKE ? OR LOWER(city) LIKE ? OR LOWER(state) LIKE ? OR LOWER(COALESCE(country, \'\')) LIKE ? OR LOWER(COALESCE(contact_person, \'\')) LIKE ? OR LOWER(COALESCE(category, \'\')) LIKE ?)')
+      clauses.push('(LOWER(v.name) LIKE ? OR LOWER(v.city) LIKE ? OR LOWER(v.state) LIKE ? OR LOWER(COALESCE(v.country, \'\')) LIKE ? OR LOWER(COALESCE(v.contact_person, \'\')) LIKE ? OR LOWER(COALESCE(v.category, \'\')) LIKE ?)')
       const like = `%${search}%`
       params.push(like, like, like, like, like, like)
     }
     if (req.query.city) {
-      clauses.push('LOWER(city) = ?')
+      clauses.push('LOWER(v.city) = ?')
       params.push(String(req.query.city).toLowerCase())
     }
     if (req.query.state) {
-      clauses.push('LOWER(state) = ?')
+      clauses.push('LOWER(v.state) = ?')
       params.push(String(req.query.state).toLowerCase())
     }
     if (req.query.country) {
-      clauses.push('LOWER(COALESCE(country, \'\')) = ?')
+      clauses.push('LOWER(COALESCE(v.country, \'\')) = ?')
       params.push(String(req.query.country).toLowerCase())
     }
     if (req.query.category) {
-      clauses.push('LOWER(COALESCE(category, \'\')) = ?')
+      clauses.push('LOWER(COALESCE(v.category, \'\')) = ?')
       params.push(String(req.query.category).toLowerCase())
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
 
-    const rows = await query(`SELECT * FROM vendors ${where} ORDER BY city ASC, name ASC`, params)
+    const rows = await query(
+      `SELECT v.*,
+              (SELECT COUNT(*) FROM assessments a WHERE a.vendor_id = v.id) AS assessment_count,
+              (SELECT COUNT(*) FROM software_assets s WHERE s.vendor_id = v.id) AS software_count
+         FROM vendors v ${where}
+        ORDER BY v.city ASC, v.name ASC`,
+      params,
+    )
     const groups = await query(
       `SELECT v.city, v.state, COALESCE(v.country, '') AS country, COUNT(DISTINCT v.id) AS vendor_count, COUNT(a.id) AS assessment_count
        FROM vendors v LEFT JOIN assessments a ON a.vendor_id = v.id
@@ -125,6 +154,9 @@ router.get('/', async (req, res, next) => {
       .filter((group) => !group.location)
       .map((group) => ({ city: group.city, state: group.state, country: group.country, vendorCount: group.vendorCount }))
 
+    // Map-scope hierarchy: countries above, then their states/regions, then the
+    // resolved cities. Every level is derived from vendor records, no place is
+    // hardcoded and no coordinate is invented.
     // Country roll-up for the globe legend and the country filter.
     const countryMap = new Map()
     for (const city of cities) {
@@ -146,6 +178,41 @@ router.get('/', async (req, res, next) => {
     }
     const countries = [...countryMap.values()].sort((a, b) => b.vendorCount - a.vendorCount)
 
+    // State / region roll-up. Coordinates are the vendor-weighted centre of the
+    // state's own resolved cities, so nothing is invented for a region.
+    const stateMap = new Map()
+    for (const city of cities) {
+      if (!city.countryCode) continue
+      const stateName = String(city.state || '').trim()
+      if (!stateName) continue
+      const key = `${city.countryCode}|${normalizePlace(stateName)}`
+      const current = stateMap.get(key)
+      if (current) {
+        current.vendorCount += city.vendorCount
+        current.cityCount += 1
+        current.latSum += city.latitude * city.vendorCount
+        current.lngSum += city.longitude * city.vendorCount
+      } else {
+        stateMap.set(key, {
+          key,
+          name: stateName,
+          countryCode: city.countryCode,
+          country: city.country || '',
+          vendorCount: city.vendorCount,
+          cityCount: 1,
+          latSum: city.latitude * city.vendorCount,
+          lngSum: city.longitude * city.vendorCount,
+        })
+      }
+    }
+    const states = [...stateMap.values()]
+      .map(({ latSum, lngSum, ...state }) => ({
+        ...state,
+        latitude: state.vendorCount ? latSum / state.vendorCount : 0,
+        longitude: state.vendorCount ? lngSum / state.vendorCount : 0,
+      }))
+      .sort((a, b) => b.vendorCount - a.vendorCount)
+
     // Vendors carry their resolved location so the panel can filter by the same
     // canonical city key the map uses.
     const locationByRaw = new Map(
@@ -163,23 +230,211 @@ router.get('/', async (req, res, next) => {
       `SELECT
          (SELECT COUNT(*) FROM vendors) AS vendors,
          (SELECT COUNT(*) FROM assessments WHERE vendor_id IS NOT NULL) AS assessments,
-         (SELECT COUNT(*) FROM vendors WHERE city IS NULL OR TRIM(city) = '') AS without_location`,
+         (SELECT COUNT(*) FROM vendors WHERE city IS NULL OR TRIM(city) = '') AS without_location,
+         (SELECT COUNT(*) FROM vendors v
+            WHERE EXISTS (SELECT 1 FROM assessments a WHERE a.vendor_id = v.id)
+               OR EXISTS (SELECT 1 FROM software_assets s WHERE s.vendor_id = v.id)) AS active`,
     )
     const unresolvedVendors = unresolvedLocations.reduce((total, group) => total + group.vendorCount, 0)
+    const activeVendors = Number(totals?.active || 0)
+    const allVendors = Number(totals?.vendors || 0)
 
     res.json({
       items,
       cities,
       countries,
+      states,
       unresolvedLocations,
       categories: categories.map((row) => row.category),
       totals: {
-        vendors: Number(totals?.vendors || 0),
+        vendors: allVendors,
         assessments: Number(totals?.assessments || 0),
         unmapped: Number(totals?.without_location || 0) + unresolvedVendors,
         cities: cities.length,
         countries: countries.length,
+        states: states.length,
+        active: activeVendors,
+        inactive: Math.max(0, allVendors - activeVendors),
       },
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
+// Server-side filtered, sorted and paginated vendor list for the results panel.
+// The globe keeps its single full payload (`GET /vendors`) because it needs every
+// location at once; this endpoint is what a growing vendor master list needs.
+const LIST_SORTS = {
+  name: 'v.name',
+  city: 'v.city',
+  state: 'v.state',
+  country: 'v.country',
+  status: 'status_rank',
+  updated: 'v.updated_at',
+  created: 'v.created_at',
+}
+
+const COUNTED = `v.*,
+  (SELECT COUNT(*) FROM assessments a WHERE a.vendor_id = v.id) AS assessment_count,
+  (SELECT COUNT(*) FROM software_assets s WHERE s.vendor_id = v.id) AS software_count`
+
+router.get('/list', async (req, res, next) => {
+  try {
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1)
+    const pageSize = Math.min(100, Math.max(5, Number.parseInt(req.query.pageSize, 10) || 10))
+    const clauses = []
+    const params = []
+
+    const search = String(req.query.search || '').trim().toLowerCase()
+    if (search) {
+      const like = `%${search}%`
+      clauses.push(
+        `(LOWER(v.name) LIKE ? OR LOWER(v.city) LIKE ? OR LOWER(v.state) LIKE ? OR LOWER(COALESCE(v.country, '')) LIKE ?
+          OR LOWER(COALESCE(v.address, '')) LIKE ? OR LOWER(COALESCE(v.contact_person, '')) LIKE ?
+          OR LOWER(COALESCE(v.category, '')) LIKE ? OR LOWER(COALESCE(v.email, '')) LIKE ? OR LOWER(COALESCE(v.phone, '')) LIKE ?)`,
+      )
+      params.push(like, like, like, like, like, like, like, like, like)
+    }
+    if (req.query.country) {
+      clauses.push('(LOWER(COALESCE(v.country, \'\')) = LOWER(?) OR UPPER(COALESCE(v.country, \'\')) = UPPER(?))')
+      params.push(String(req.query.country), String(req.query.country))
+    }
+    if (req.query.state) {
+      clauses.push('LOWER(v.state) = LOWER(?)')
+      params.push(String(req.query.state))
+    }
+    if (req.query.cities) {
+      const names = String(req.query.cities)
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+      if (names.length) {
+        clauses.push(`LOWER(v.city) IN (${names.map(() => '?').join(', ')})`)
+        params.push(...names.map((name) => name.toLowerCase()))
+      }
+    }
+    const status = String(req.query.status || '').trim().toLowerCase()
+    const hasAssets =
+      'EXISTS (SELECT 1 FROM assessments a WHERE a.vendor_id = v.id) OR EXISTS (SELECT 1 FROM software_assets s WHERE s.vendor_id = v.id)'
+    if (status === 'active') clauses.push(`(${hasAssets})`)
+    else if (status === 'inactive') clauses.push(`NOT (${hasAssets})`)
+
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+    const sortKey = LIST_SORTS[String(req.query.sort || '')] ? String(req.query.sort) : 'city'
+    const dir = String(req.query.dir || '').toLowerCase() === 'desc' ? 'DESC' : 'ASC'
+    const statusRank = `(CASE WHEN ${hasAssets} THEN 0 ELSE 1 END)`
+
+    const counted = await one(`SELECT COUNT(*) AS total FROM vendors v ${where}`, params)
+    const total = Number(counted?.total || 0)
+    const pages = Math.max(1, Math.ceil(total / pageSize))
+    const safePage = Math.min(page, pages)
+    const offset = (safePage - 1) * pageSize
+
+    const rows = await query(
+      `SELECT ${COUNTED}, ${statusRank} AS status_rank FROM vendors v ${where}
+        ORDER BY ${LIST_SORTS[sortKey]} ${dir}, v.name ASC
+        LIMIT ? OFFSET ?`,
+      [...params, pageSize, offset],
+    )
+
+    // Only this page's cities are resolved; the cache in city_locations means a
+    // repeated page never geocodes again.
+    const groups = []
+    const seenGroup = new Set()
+    for (const row of rows) {
+      if (!String(row.city || '').trim()) continue
+      const signature = `${row.city}||${row.state}||${row.country || ''}`.toLowerCase()
+      if (seenGroup.has(signature)) continue
+      seenGroup.add(signature)
+      groups.push({ city: row.city, state: row.state, country: row.country })
+    }
+    const located = await resolveLocations(groups)
+    const locationByRaw = new Map(
+      located.map((group) => [
+        `${String(group.city || '').trim().toLowerCase()}||${String(group.state || '').trim().toLowerCase()}`,
+        group.location,
+      ]),
+    )
+
+    res.json({
+      items: rows.map((row) => ({
+        ...shape(row),
+        location:
+          locationByRaw.get(
+            `${String(row.city || '').trim().toLowerCase()}||${String(row.state || '').trim().toLowerCase()}`,
+          ) || null,
+      })),
+      page: safePage,
+      pageSize,
+      total,
+      pages,
+      sort: sortKey,
+      dir: dir.toLowerCase(),
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
+// Everything the intelligence panel shows for one vendor: the record itself,
+// its resolved location, linked assets, licences and the documents it came from.
+router.get('/:id', async (req, res, next) => {
+  try {
+    const vendor = await one(`SELECT ${COUNTED} FROM vendors v WHERE v.id = ?`, [req.params.id])
+    if (!vendor) throw new HttpError(404, 'Vendor not found')
+
+    const [location, assessments, software, documents] = await Promise.all([
+      resolveLocation(vendor.city, vendor.state, vendor.country),
+      query(
+        `SELECT id, asset_id, name, category, asset_status, assessment_year, assessment_quarter, po_date, price
+           FROM assessments WHERE vendor_id = ?
+          ORDER BY COALESCE(po_date, created_at) DESC LIMIT 25`,
+        [vendor.id],
+      ),
+      query(
+        `SELECT id, name, licence_type, licence_quantity, software_status, expiry_date, purchased_date
+           FROM software_assets WHERE vendor_id = ?
+          ORDER BY COALESCE(expiry_date, created_at) DESC LIMIT 25`,
+        [vendor.id],
+      ),
+      query(
+        `SELECT DISTINCT i.id, i.file_name, i.created_at, i.row_count AS rows
+           FROM imports i JOIN assessments a ON a.import_id = i.id
+          WHERE a.vendor_id = ? ORDER BY i.created_at DESC LIMIT 12`,
+        [vendor.id],
+      ),
+    ])
+
+    res.json({
+      item: shape(vendor),
+      location,
+      assessments: assessments.map((row) => ({
+        id: row.id,
+        assetId: row.asset_id,
+        name: row.name,
+        category: row.category,
+        status: row.asset_status,
+        year: row.assessment_year,
+        quarter: row.assessment_quarter,
+        poDate: row.po_date,
+        price: row.price,
+      })),
+      software: software.map((row) => ({
+        id: row.id,
+        name: row.name,
+        licenceType: row.licence_type,
+        quantity: row.licence_quantity,
+        status: row.software_status,
+        expiryDate: row.expiry_date,
+        purchasedDate: row.purchased_date,
+      })),
+      documents: documents.map((row) => ({
+        id: row.id,
+        fileName: row.file_name,
+        createdAt: row.created_at,
+        rows: row.rows,
+      })),
     })
   } catch (error) {
     next(error)
@@ -289,23 +544,31 @@ router.post('/bulk-delete', requireAdmin, async (req, res, next) => {
 
     const result = await tx(async (scoped) => {
       const placeholders = ids.map(() => '?').join(', ')
-      const found = await scoped.query(`SELECT id FROM vendors WHERE id IN (${placeholders})`, ids)
-      if (!found.length) return { deleted: 0, detachedAssessments: 0, detachedSoftware: 0 }
+      const found = await scoped.query(`SELECT * FROM vendors WHERE id IN (${placeholders})`, ids)
+      if (!found.length) return { deleted: 0, detachedAssessments: 0, detachedSoftware: 0, recycleIds: [] }
 
-      const deleteIds = found.map((row) => row.id)
-      const ph = deleteIds.map(() => '?').join(', ')
-      const assessmentCount = await scoped.query(`SELECT COUNT(*) AS total FROM assessments WHERE vendor_id IN (${ph})`, deleteIds)
-      const softwareCount = await scoped.query(`SELECT COUNT(*) AS total FROM software_assets WHERE vendor_id IN (${ph})`, deleteIds)
-
-      await scoped.query(`UPDATE assessments SET vendor_id = NULL WHERE vendor_id IN (${ph})`, deleteIds)
-      await scoped.query(`UPDATE software_assets SET vendor_id = NULL WHERE vendor_id IN (${ph})`, deleteIds)
-      await scoped.query(`DELETE FROM vendors WHERE id IN (${ph})`, deleteIds)
-
-      return {
-        deleted: deleteIds.length,
-        detachedAssessments: Number(assessmentCount[0]?.total || 0),
-        detachedSoftware: Number(softwareCount[0]?.total || 0),
+      let detachedAssessments = 0
+      let detachedSoftware = 0
+      const recycleIds = []
+      for (const vendor of found) {
+        const assessments = await scoped.query('SELECT id FROM assessments WHERE vendor_id = ?', [vendor.id])
+        const software = await scoped.query('SELECT id FROM software_assets WHERE vendor_id = ?', [vendor.id])
+        // The links are cleared while the vendor is recycled, but their ids are
+        // stored with the snapshot so a restore can put them back exactly.
+        await scoped.query('UPDATE assessments SET vendor_id = NULL WHERE vendor_id = ?', [vendor.id])
+        await scoped.query('UPDATE software_assets SET vendor_id = NULL WHERE vendor_id = ?', [vendor.id])
+        recycleIds.push(
+          await recordDeletion(scoped, 'vendors', vendor, req.user, {
+            assessmentIds: assessments.map((row) => row.id),
+            softwareIds: software.map((row) => row.id),
+          }),
+        )
+        await scoped.query('DELETE FROM vendors WHERE id = ?', [vendor.id])
+        detachedAssessments += assessments.length
+        detachedSoftware += software.length
       }
+
+      return { deleted: found.length, detachedAssessments, detachedSoftware, recycleIds }
     })
 
     res.json({ ok: true, ...result })
@@ -320,44 +583,7 @@ router.get('/:id/pdf', async (req, res, next) => {
   try {
     const vendor = await one('SELECT * FROM vendors WHERE id = ?', [req.params.id])
     if (!vendor) throw new HttpError(404, 'Vendor not found')
-    const location = await resolveLocation(vendor.city, vendor.state, vendor.country)
-
-    const [assessmentTotal, assessmentItems, softwareTotal, softwareItems, documents] = await Promise.all([
-      one('SELECT COUNT(*) AS total FROM assessments WHERE vendor_id = ?', [vendor.id]),
-      query(
-        `SELECT a.asset_id, a.name, a.category, a.assessment_status, a.assessment_year, a.assessment_quarter, a.po_date
-           FROM assessments a WHERE a.vendor_id = ?
-          ORDER BY COALESCE(a.po_date, a.created_at) DESC LIMIT 20`,
-        [vendor.id],
-      ),
-      one('SELECT COUNT(*) AS total FROM software_assets WHERE vendor_id = ?', [vendor.id]),
-      query(
-        `SELECT name, licence_type, software_status, expiry_date FROM software_assets
-          WHERE vendor_id = ? ORDER BY COALESCE(expiry_date, created_at) DESC LIMIT 20`,
-        [vendor.id],
-      ),
-      query(
-        `SELECT i.file_name, i.created_at, i.row_count AS rows FROM imports i
-          WHERE i.id IN (SELECT DISTINCT import_id FROM assessments WHERE vendor_id = ? AND import_id IS NOT NULL)
-          ORDER BY i.created_at DESC LIMIT 20`,
-        [vendor.id],
-      ),
-    ])
-
-    const enriched = {
-      ...vendor,
-      country: vendor.country || location?.country || '',
-      createdAt: vendor.created_at,
-      updatedAt: vendor.updated_at,
-      contactPerson: vendor.contact_person,
-    }
-    const buffer = await renderVendorPdf(
-      enriched,
-      location,
-      { total: Number(assessmentTotal?.total || 0), items: assessmentItems },
-      { total: Number(softwareTotal?.total || 0), items: softwareItems },
-      documents,
-    )
+    const { buffer, location, vendor: enriched } = await loadVendorPdfBundle(vendor)
 
     const { unicode, ascii } = vendorPdfFilename({ ...enriched, country: location?.country || enriched.country })
     res.set('Content-Type', 'application/pdf')
@@ -372,21 +598,29 @@ router.get('/:id/pdf', async (req, res, next) => {
 
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const existing = await one('SELECT id FROM vendors WHERE id = ?', [req.params.id])
+    const existing = await one('SELECT * FROM vendors WHERE id = ?', [req.params.id])
     if (!existing) throw new HttpError(404, 'Vendor not found')
 
-    const linked = await one('SELECT COUNT(*) AS total FROM assessments WHERE vendor_id = ?', [existing.id])
-    const linkedSoftware = await one('SELECT COUNT(*) AS total FROM software_assets WHERE vendor_id = ?', [existing.id])
-    // Historical records keep their vendor name, but the association is cleared
-    // so no assessment or licence is left pointing at a deleted vendor.
-    await query('UPDATE assessments SET vendor_id = NULL WHERE vendor_id = ?', [existing.id])
-    await query('UPDATE software_assets SET vendor_id = NULL WHERE vendor_id = ?', [existing.id])
-    await query('DELETE FROM vendors WHERE id = ?', [existing.id])
-    res.json({
-      ok: true,
-      detachedAssessments: Number(linked.total),
-      detachedSoftware: Number(linkedSoftware.total),
+    const result = await tx(async (scoped) => {
+      const linked = await scoped.query('SELECT id FROM assessments WHERE vendor_id = ?', [existing.id])
+      const linkedSoftware = await scoped.query('SELECT id FROM software_assets WHERE vendor_id = ?', [existing.id])
+      // Historical records keep their vendor name, but the association is cleared
+      // while the vendor is recycled; the ids travel with the snapshot so a
+      // restore re-links them instead of leaving them detached.
+      await scoped.query('UPDATE assessments SET vendor_id = NULL WHERE vendor_id = ?', [existing.id])
+      await scoped.query('UPDATE software_assets SET vendor_id = NULL WHERE vendor_id = ?', [existing.id])
+      const recycleId = await recordDeletion(scoped, 'vendors', existing, req.user, {
+        assessmentIds: linked.map((row) => row.id),
+        softwareIds: linkedSoftware.map((row) => row.id),
+      })
+      await scoped.query('DELETE FROM vendors WHERE id = ?', [existing.id])
+      return {
+        detachedAssessments: linked.length,
+        detachedSoftware: linkedSoftware.length,
+        recycleId,
+      }
     })
+    res.json({ ok: true, ...result })
   } catch (error) {
     next(error)
   }

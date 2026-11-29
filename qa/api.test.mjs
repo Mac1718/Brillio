@@ -498,6 +498,65 @@ describe('vendors', () => {
     assert.ok(country.data.cities.some((entry) => entry.country === 'India'))
   })
 
+  test('vendor intelligence exposes the state hierarchy and derived status counts', async () => {
+    const result = await api('/api/vendors', { cookie: cookies.admin })
+    assert.equal(result.status, 200)
+    assert.ok(Array.isArray(result.data.states))
+    const tamilNadu = result.data.states.find((state) => state.name === 'Tamil Nadu')
+    assert.ok(tamilNadu, 'the Tamil Nadu state roll-up is derived from the Chennai vendor')
+    assert.equal(tamilNadu.countryCode, 'IN')
+    assert.ok(tamilNadu.vendorCount >= 1)
+    assert.ok(Number.isFinite(tamilNadu.latitude) && Number.isFinite(tamilNadu.longitude))
+    // Status is derived, so the split always adds up to the real vendor total.
+    assert.equal(result.data.totals.active + result.data.totals.inactive, result.data.totals.vendors)
+  })
+
+  test('paginated vendor list sorts, filters and pages on the server', async () => {
+    const ascending = await api('/api/vendors/list?pageSize=5&sort=name&dir=asc', { cookie: cookies.admin })
+    assert.equal(ascending.status, 200)
+    assert.equal(ascending.data.page, 1)
+    assert.ok(ascending.data.total >= 2)
+    assert.equal(ascending.data.items[0].name, 'QA Analytics Pvt Ltd')
+    assert.ok(ascending.data.items[0].location, 'list rows carry their resolved location')
+
+    const descending = await api('/api/vendors/list?pageSize=5&sort=name&dir=desc', { cookie: cookies.admin })
+    assert.notEqual(descending.data.items[0].name, ascending.data.items[0].name)
+
+    const byCity = await api('/api/vendors/list?cities=chennai', { cookie: cookies.admin })
+    assert.equal(byCity.data.total, 1)
+    assert.equal(byCity.data.items[0].name, 'QA Analytics Pvt Ltd')
+
+    const inactive = await api('/api/vendors/list?status=inactive', { cookie: cookies.admin })
+    assert.equal(inactive.data.total, byCity.data.total + 1, 'both QA vendors have no linked assets yet')
+
+    const paged = await api('/api/vendors/list?page=2&pageSize=5', { cookie: cookies.admin })
+    assert.equal(paged.data.page, 1, 'a page beyond the last one is clamped')
+  })
+
+  test('vendor detail returns location, linked records and documents', async () => {
+    const detail = await api(`/api/vendors/${vendorId}`, { cookie: cookies.admin })
+    assert.equal(detail.status, 200)
+    assert.equal(detail.data.item.name, 'QA Analytics Pvt Ltd')
+    assert.equal(detail.data.location.country, 'India')
+    assert.ok(Array.isArray(detail.data.assessments))
+    assert.ok(Array.isArray(detail.data.software))
+    assert.ok(Array.isArray(detail.data.documents))
+    assert.equal(detail.data.item.status, 'inactive')
+
+    const missing = await api('/api/vendors/3fa85f64-5717-4562-b3fc-2c963f66afa6', { cookie: cookies.admin })
+    assert.equal(missing.status, 404)
+  })
+
+  test('a postal code in the address is surfaced for search', async () => {
+    await api(`/api/vendors/${vendorId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { address: '4th Floor, Brennon Optimus, M.H. Marigowda Road, Bangalore 560029' },
+    })
+    const detail = await api(`/api/vendors/${vendorId}`, { cookie: cookies.admin })
+    assert.equal(detail.data.item.postalCode, '560029')
+  })
+
   test('search is parameterised (SQL injection returns no rows, no error)', async () => {
     const result = await api(`/api/vendors?search=${encodeURIComponent("' OR 1=1 --")}`, { cookie: cookies.admin })
     assert.equal(result.status, 200)
@@ -715,23 +774,30 @@ describe('assessments', () => {
     assert.equal(missing.status, 422)
   })
 
-  test('Excel import commits valid rows, skips duplicates and creates vendors', async () => {
+  test('Excel import takes rows with blank fields instead of rejecting them', async () => {
     const buffer = workbook([
       ['Asset ID', 'Serial Number', 'Product Name', 'PO Date', 'Vendor Name', 'Department'],
       ['IMP-1', 'IMP-SN-1', 'Imported Laptop', '2025-07-04', 'QA Import Vendor', 'Finance'],
       ['IMP-2', 'IMP-SN-2', 'Imported Dock', '2025-08-15', 'QA Import Vendor', 'Finance'],
-      ['IMP-3', '', 'Broken Row', '', 'QA Import Vendor', 'Finance'],
+      // Blank PO Date: kept, classified from the purchase period instead.
+      ['IMP-3', '', 'Unclassified Row', '', 'QA Import Vendor', 'Finance'],
+      // No identity column filled in: kept and identified by its contents.
+      ['', '', 'Row With No Identity', '', 'QA Import Vendor', 'Finance'],
     ])
     const result = await upload('/api/assessments/import/commit', buffer, 'qa-assets.xlsx', cookies.admin)
     assert.equal(result.status, 201)
-    assert.equal(result.data.summary.imported, 2)
+    assert.equal(result.data.summary.imported, 4)
 
     const listing = await api('/api/assessments?search=IMP-', { cookie: cookies.admin })
-    assert.equal(listing.data.total, 2)
+    assert.equal(listing.data.total, 3)
+
+    const unnamed = await api('/api/assessments?search=Row%20With%20No%20Identity', { cookie: cookies.admin })
+    assert.equal(unnamed.data.total, 1)
+    assert.equal(unnamed.data.items[0].name, 'Row With No Identity')
 
     const history = await api('/api/assessments/imports', { cookie: cookies.admin })
     assert.equal(history.data.items[0].fileName, 'qa-assets.xlsx')
-    assert.equal(history.data.items[0].importedCount, 2)
+    assert.equal(history.data.items[0].importedCount, 4)
 
     // Uploading the same file again imports nothing new.
     const again = await upload('/api/assessments/import/commit', buffer, 'qa-assets.xlsx', cookies.admin)
@@ -920,6 +986,25 @@ describe('software (SAM)', () => {
     const del = await api(`/api/software/${softwareId}`, { method: 'DELETE', cookie: managerCookie })
     assert.equal(del.status, 403)
   })
+
+  test('SAM import keeps rows whose cells are blank', async () => {
+    const buffer = samWorkbook([
+      ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date'],
+      ['', 'QA Import Vendor', 'Active', '', ''],
+    ])
+    const preview = await upload('/api/software/import/preview', buffer, 'qa-sam-blank.xlsx', cookies.admin)
+    assert.equal(preview.status, 200)
+    assert.equal(preview.data.missingColumns.length, 0)
+    assert.equal(preview.data.rows[0].valid, true)
+
+    const commit = await upload('/api/software/import/commit', buffer, 'qa-sam-blank.xlsx', cookies.admin)
+    assert.equal(commit.status, 200)
+    assert.equal(commit.data.summary.imported, 1)
+
+    const listing = await api('/api/software?search=Unnamed%20software', { cookie: cookies.admin })
+    assert.equal(listing.data.items.length, 1)
+    assert.equal(listing.data.items[0].expiryDate, '')
+  })
 })
 
 describe('analytics and dataset', () => {
@@ -1020,12 +1105,14 @@ describe('cross-module consistency', () => {
   test('dashboard counts match the database after deletion', async () => {
     const vendors = await api('/api/vendors', { cookie: cookies.admin })
     assert.equal(vendors.data.totals.vendors, 2)
-    // The deleted vendor's assessment is detached; the two imported rows keep
-    // their (still existing) QA Import Vendor association.
-    assert.equal(vendors.data.totals.assessments, 2)
+    // The deleted vendor's assessment is detached; the four imported rows
+    // (including the ones with blank cells) keep their (still existing)
+    // QA Import Vendor association.
+    assert.equal(vendors.data.totals.assessments, 4)
     assert.equal(vendors.data.totals.unmapped, 1)
     const software = await api('/api/software', { cookie: cookies.admin })
-    assert.equal(software.data.summary.total, 3)
+    // Three named rows plus the blank-cell row imported by the SAM test.
+    assert.equal(software.data.summary.total, 4)
   })
 })
 

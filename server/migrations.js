@@ -315,6 +315,29 @@ const migrations = [
       await exec('CREATE INDEX IF NOT EXISTS vendors_country ON vendors (country)')
     },
   },
+  {
+    // Every deletion keeps a complete snapshot of the removed row so it can be
+    // restored with its original id and relationships for 72 hours.
+    id: '011_recycle_bin',
+    sql: `
+      CREATE TABLE IF NOT EXISTS recycle_bin (
+        id TEXT PRIMARY KEY,
+        module TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        subtitle TEXT,
+        payload TEXT NOT NULL,
+        context TEXT,
+        deleted_by TEXT,
+        deleted_by_name TEXT,
+        deleted_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS recycle_bin_expires ON recycle_bin (expires_at);
+      CREATE INDEX IF NOT EXISTS recycle_bin_module ON recycle_bin (module, deleted_at);
+      CREATE INDEX IF NOT EXISTS recycle_bin_record ON recycle_bin (module, record_id);
+    `,
+  },
 ]
 
 export async function migrate() {

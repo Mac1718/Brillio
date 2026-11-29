@@ -111,6 +111,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
             <h3>Upload SAM Excel</h3>
             <p className="text-[11.5px] faint">
               Five standard columns: Software Name, Software Vendor, Software Status, Purchase Date, Expire Date.
+              No field is mandatory — blank cells are imported as they are.
             </p>
           </div>
           <div className="flex items-center gap-2">

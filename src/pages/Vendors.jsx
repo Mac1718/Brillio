@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   Building2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   FileDown,
   Globe2,
@@ -10,7 +13,6 @@ import {
   Pencil,
   Phone,
   Plus,
-  Search,
   Trash2,
   User,
   X,
@@ -18,6 +20,8 @@ import {
 import WorldMap from '../components/WorldMap'
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from '../components/ui'
 import { api } from '../lib/api'
+import { useConfirm } from '../components/ConfirmDialog'
+import { downloadSelectionZip } from '../lib/downloads'
 import { useAuth } from '../auth/AuthContext'
 
 const EMPTY_FORM = {
@@ -35,11 +39,6 @@ const EMPTY_FORM = {
 
 const filled = (values) =>
   Object.fromEntries(Object.keys(EMPTY_FORM).map((key) => [key, values?.[key] == null ? '' : String(values[key])]))
-
-const keyOf = (value) =>
-  value?.key ||
-  value?.location?.key ||
-  `${String(value?.city || '').trim().toLowerCase()}||${String(value?.state || '').trim().toLowerCase()}`
 
 // "Singapore, Singapore, Singapore" reads badly; repeated place parts are shown
 // once while the distinct parts keep their order.
@@ -175,41 +174,186 @@ function VendorForm({ initial, onClose, onSaved, notify }) {
   )
 }
 
+const SORT_OPTIONS = [
+  { value: 'name', label: 'Vendor name' },
+  { value: 'city', label: 'City' },
+  { value: 'country', label: 'Country' },
+  { value: 'status', label: 'Status' },
+  { value: 'updated', label: 'Recently updated' },
+]
+
+function VendorDrawer({ vendorId, onClose, onOpenProfile, onExport, onEdit, isAdmin, pdfBusy }) {
+  const [state, setState] = useState({ loading: true, error: '', data: null })
+
+  useEffect(() => {
+    if (!vendorId) return undefined
+    let cancelled = false
+    setState({ loading: true, error: '', data: null })
+    api
+      .get(`/vendors/${vendorId}`)
+      .then((data) => {
+        if (!cancelled) setState({ loading: false, error: '', data })
+      })
+      .catch((error) => {
+        if (!cancelled) setState({ loading: false, error: error.message, data: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [vendorId])
+
+  if (!vendorId) return null
+  const vendor = state.data?.item
+  const location = state.data?.location
+
+  return (
+    <aside className="vendor-drawer" role="dialog" aria-label="Vendor intelligence panel">
+      <div className="vendor-drawer-head">
+        <span className="vendor-drawer-kicker">
+          <MapPin size={12} /> Vendor intelligence
+        </span>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close vendor panel">
+          <X size={15} />
+        </button>
+      </div>
+
+      {state.loading ? <div className="vendor-drawer-loading"><div className="map-spinner" /> Loading vendor…</div> : null}
+      {state.error ? <div className="vendor-drawer-error">{state.error}</div> : null}
+
+      {vendor ? (
+        <div className="vendor-drawer-body">
+          <div className="vendor-drawer-title">
+            <h3>{vendor.name}</h3>
+            <div className="vendor-drawer-meta">
+              <span className="mono">{vendor.id}</span>
+              {vendor.status ? (
+                <Badge tone={vendor.status === 'active' ? 'green' : 'neutral'}>{vendor.status === 'active' ? 'Active' : 'Inactive'}</Badge>
+              ) : null}
+              {vendor.category ? <Badge tone="neutral">{vendor.category}</Badge> : null}
+            </div>
+          </div>
+
+          <section className="vendor-drawer-section">
+            <h4>Location</h4>
+            <p>{vendor.address || 'Street address not recorded'}</p>
+            <p>
+              {placeLabel(vendor.city, vendor.state, location?.country || vendor.country) || 'No location recorded'}
+              {vendor.postalCode ? ` · ${vendor.postalCode}` : ''}
+            </p>
+            {location ? (
+              <p className="vendor-drawer-note">
+                <MapPin size={11} /> Placed at city level · {Number(location.latitude).toFixed(3)}, {Number(location.longitude).toFixed(3)}
+              </p>
+            ) : (
+              <p className="vendor-drawer-note is-warning">City could not be resolved to coordinates</p>
+            )}
+          </section>
+
+          <section className="vendor-drawer-section">
+            <h4>Contact</h4>
+            <div className="vendor-drawer-contact">
+              <span><User size={12} /> {vendor.contactPerson || 'Not recorded'}</span>
+              <span><Mail size={12} /> {vendor.email || 'Not recorded'}</span>
+              <span><Phone size={12} /> {vendor.phone || 'Not recorded'}</span>
+            </div>
+          </section>
+
+          <section className="vendor-drawer-section">
+            <h4>Assets & contracts</h4>
+            <div className="vendor-drawer-stats">
+              <div><span>Assessments</span><strong>{vendor.assessmentCount ?? 0}</strong></div>
+              <div><span>Licences</span><strong>{vendor.softwareCount ?? 0}</strong></div>
+              <div><span>Documents</span><strong>{state.data?.documents?.length ?? 0}</strong></div>
+            </div>
+            {state.data?.software?.length ? (
+              <ul className="vendor-drawer-list">
+                {state.data.software.slice(0, 4).map((licence) => (
+                  <li key={licence.id}>
+                    <span>{licence.name}</span>
+                    <span className="faint">{placeLabel(licence.licenceType, licence.expiryDate ? `expires ${licence.expiryDate}` : '') || '—'}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="vendor-drawer-note">No licences or contracts linked yet.</p>
+            )}
+          </section>
+
+          {state.data?.documents?.length ? (
+            <section className="vendor-drawer-section">
+              <h4>Documents</h4>
+              <ul className="vendor-drawer-list">
+                {state.data.documents.slice(0, 4).map((document) => (
+                  <li key={document.id}>
+                    <span>{document.fileName}</span>
+                    <span className="faint">{document.rows ? `${document.rows} rows` : 'import'}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          <div className="vendor-drawer-actions">
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenProfile(vendor)}>
+              View full profile
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onExport(vendor)} disabled={pdfBusy === vendor.id}>
+              <FileDown size={13} /> {pdfBusy === vendor.id ? 'Preparing…' : 'Export PDF'}
+            </button>
+            {isAdmin ? (
+              <button type="button" className="btn btn-sm" onClick={() => onEdit(vendor)}>
+                <Pencil size={13} /> Edit
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+    </aside>
+  )
+}
+
 export default function Vendors({ notify }) {
   const { isAdmin } = useAuth()
   const [items, setItems] = useState([])
-  const [cities, setCities] = useState([])
   const [countries, setCountries] = useState([])
   const [unresolved, setUnresolved] = useState([])
   const [totals, setTotals] = useState(null)
   const [search, setSearch] = useState('')
-  const [selectedCity, setSelectedCity] = useState(null)
   const [selectedCountry, setSelectedCountry] = useState(null)
   const [expandedId, setExpandedId] = useState(null)
-  const [focusVendorId, setFocusVendorId] = useState(null)
-  const [focusPoint, setFocusPoint] = useState(null)
   const [editing, setEditing] = useState(null)
   const [pdfBusy, setPdfBusy] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [bulkPdfBusy, setBulkPdfBusy] = useState(false)
+  const [detailId, setDetailId] = useState(null)
+
+  // Server pagination / sorting / status filter for the results panel.
+  const [list, setList] = useState({ items: [], page: 1, pages: 1, total: 0 })
+  const [page, setPage] = useState(1)
+  const [pageSize] = useState(8)
+  const [sort, setSort] = useState('city')
+  const [dir, setDir] = useState('asc')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [listLoading, setListLoading] = useState(true)
+  const listRequest = useRef(0)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      // The full master list is loaded once so the globe and the vendor panel
-      // stay in sync; filtering happens client-side.
+      // The full master list is loaded once so the globe can place every real
+      // coordinate; the results panel pages through the same data on the server.
       const data = await api.get('/vendors')
       setItems(data.items)
-      // Selections survive a refresh only for vendors that still exist.
       setSelectedIds((current) => {
         if (!current.size) return current
         const present = new Set(data.items.map((vendor) => vendor.id))
         const next = new Set([...current].filter((id) => present.has(id)))
         return next.size === current.size ? current : next
       })
-      setCities(data.cities || [])
       setCountries(data.countries || [])
       setUnresolved(data.unresolvedLocations || [])
       setTotals(data.totals || null)
@@ -231,16 +375,8 @@ export default function Vendors({ notify }) {
     return () => window.removeEventListener('focus', refresh)
   }, [load])
 
-  const locatedKeys = useMemo(() => new Set(cities.map((city) => city.key)), [cities])
-
-  // If the selected city no longer exists (last vendor moved or deleted), the
-  // panel closes instead of showing an empty, stale location.
-  useEffect(() => {
-    if (!selectedCity) return
-    const stillExists = cities.some((city) => city.key === keyOf(selectedCity))
-    if (!stillExists && !loading) setSelectedCity(null)
-  }, [cities, selectedCity, loading])
-
+  // If the selected country no longer exists (its last vendor moved or was
+  // deleted), the scope closes instead of showing an empty, stale country.
   useEffect(() => {
     if (!selectedCountry) return
     const stillExists = countries.some((country) => country.code === selectedCountry.code)
@@ -248,65 +384,71 @@ export default function Vendors({ notify }) {
   }, [countries, selectedCountry, loading])
 
   const term = search.trim().toLowerCase()
-  const matchesSearch = useCallback(
-    (vendor) => {
-      if (!term) return true
-      return [
-        vendor.name,
-        vendor.city,
-        vendor.state,
-        vendor.country,
-        vendor.location?.city,
-        vendor.location?.state,
-        vendor.location?.country,
-        vendor.contactPerson,
-        vendor.category,
-        vendor.email,
-        vendor.phone,
-      ].some((value) => String(value || '').toLowerCase().includes(term))
-    },
-    [term],
+
+  const inCountry = useCallback(
+    (location) => Boolean(selectedCountry) && location?.countryCode === selectedCountry.code,
+    [selectedCountry],
   )
 
-  // Searching a city or a vendor narrows to one city: select it so the globe
-  // highlights and turns there, then show that city's vendor list.
-  useEffect(() => {
-    if (!term || loading) return
-    const cityKeys = new Set(
-      items.filter((vendor) => vendor.location && matchesSearch(vendor)).map((vendor) => vendor.location.key),
-    )
-    if (cityKeys.size !== 1) return
-    const [onlyKey] = cityKeys
-    if (!locatedKeys.has(onlyKey)) return
-    const vendor = items.find((entry) => entry.location?.key === onlyKey)
-    if (!vendor) return
-    setSelectedCity((current) =>
-      current && keyOf(current) === onlyKey
-        ? current
-        : {
-            key: onlyKey,
-            city: vendor.location.city,
-            state: vendor.location.state,
-            country: vendor.location.country,
-            countryCode: vendor.location.countryCode,
-            latitude: vendor.location.latitude,
-            longitude: vendor.location.longitude,
-          },
-    )
-  }, [term, items, locatedKeys, loading, matchesSearch])
+  // Vendors that belong to the selected country. This is the same set the
+  // globe highlights, so the panel and the map never disagree.
+  const scopedVendors = useMemo(
+    () => (selectedCountry ? items.filter((vendor) => inCountry(vendor.location)) : items),
+    [items, selectedCountry, inCountry],
+  )
 
-  // Choosing a place explicitly clears the free-text search so the panel shows
-  // that whole place rather than staying filtered by the previous query.
-  const selectCity = useCallback((city) => {
-    setSearch('')
-    setSelectedCity(city)
-    if (city) setSelectedCountry(null)
-  }, [])
+  // Raw city spellings for the server-side city filter; the country's own
+  // resolved spellings are all included so a scope never drops a vendor.
+  const scopeCities = useMemo(
+    () => (selectedCountry ? [...new Set(scopedVendors.map((vendor) => String(vendor.city || '').trim()).filter(Boolean))] : []),
+    [scopedVendors, selectedCountry],
+  )
+
+  // Server-side list query, scoped to the selected country by its real city
+  // names so paging always matches what the globe shows.
+  useEffect(() => {
+    if (loading) return undefined
+    const requestId = (listRequest.current += 1)
+    const params = new URLSearchParams()
+    params.set('page', String(page))
+    params.set('pageSize', String(pageSize))
+    params.set('sort', sort)
+    params.set('dir', dir)
+    if (term) params.set('search', search.trim())
+    if (statusFilter !== 'all') params.set('status', statusFilter)
+    if (scopeCities.length) params.set('cities', scopeCities.join(','))
+
+    setListLoading(true)
+    api
+      .get(`/vendors/list?${params.toString()}`)
+      .then((data) => {
+        if (listRequest.current !== requestId) return
+        setList({ items: data.items || [], page: data.page || 1, pages: data.pages || 1, total: data.total || 0 })
+      })
+      .catch((err) => {
+        if (listRequest.current !== requestId) return
+        notify?.(err.message)
+      })
+      .finally(() => {
+        if (listRequest.current === requestId) setListLoading(false)
+      })
+    return undefined
+  }, [loading, page, pageSize, sort, dir, term, search, statusFilter, scopeCities, notify])
+
+  // Any filter change returns to the first page.
+  useEffect(() => {
+    setPage(1)
+  }, [sort, dir, statusFilter, term, selectedCountry])
 
   const selectCountry = useCallback((country) => {
     setSearch('')
-    setSelectedCountry(country)
-    if (country) setSelectedCity(null)
+    setSelectedCountry(country || null)
+    setPage(1)
+  }, [])
+
+  const resetScope = useCallback(() => {
+    setSearch('')
+    setSelectedCountry(null)
   }, [])
 
   const exportPdf = async (vendor) => {
@@ -342,55 +484,27 @@ export default function Vendors({ notify }) {
     }
   }
 
+  const confirm = useConfirm()
+
   const remove = async (vendor) => {
-    const where = vendor.hasLocation ? ` in ${vendor.city}` : ''
-    if (!window.confirm(`Delete ${vendor.name}${where}? Existing assessments keep the vendor name but lose the link.`)) return
+    const approved = await confirm({
+      title: 'Move to Recycle Bin?',
+      recordName: vendor.name,
+      recordMeta: [vendor.city, vendor.state, vendor.country].filter(Boolean).join(', '),
+      description:
+        'This vendor disappears from the vendor list and the globe. It stays in the Recycle Bin for 72 hours; restoring it re-links the assessments and licences that pointed to it.',
+    })
+    if (!approved) return
     try {
       const result = await api.delete(`/vendors/${vendor.id}`)
-      notify?.(`Vendor deleted${result.detachedAssessments ? ` · ${result.detachedAssessments} assessments detached` : ''}`)
+      notify?.(`Vendor moved to the Recycle Bin${result.detachedAssessments ? ` · ${result.detachedAssessments} linked record(s) kept for restore` : ''}`)
       if (expandedId === vendor.id) setExpandedId(null)
+      if (detailId === vendor.id) setDetailId(null)
       load()
     } catch (err) {
       notify?.(err.message)
     }
   }
-
-  const selectedKey = selectedCity ? keyOf(selectedCity) : null
-  const countryItems = useMemo(
-    () =>
-      selectedCountry
-        ? items.filter(
-            (vendor) =>
-              vendor.location?.countryCode === selectedCountry.code ||
-              String(vendor.country || '').toLowerCase() === selectedCountry.name.toLowerCase(),
-          )
-        : items,
-    [items, selectedCountry],
-  )
-  const cityVendors = useMemo(
-    () => (selectedKey ? items.filter((vendor) => vendor.location?.key === selectedKey) : []),
-    [items, selectedKey],
-  )
-  // Searching the selected city or state shows that city's full vendor list;
-  // searching a vendor name filters within it.
-  const cityTextMatch = useMemo(() => {
-    if (!selectedCity || !term) return false
-    return `${selectedCity.city} ${selectedCity.state}`.toLowerCase().includes(term)
-  }, [selectedCity, term])
-  const visibleVendors = useMemo(() => {
-    const base = selectedKey ? cityVendors : countryItems
-    return cityTextMatch ? base : base.filter(matchesSearch)
-  }, [selectedKey, cityVendors, countryItems, matchesSearch, cityTextMatch])
-
-  const visibleKeys = useMemo(() => {
-    const keys = new Set()
-    for (const vendor of visibleVendors) {
-      if (vendor.location?.key) keys.add(vendor.location.key)
-    }
-    return keys
-  }, [visibleVendors])
-
-  const allVisibleSelected = visibleVendors.length > 0 && visibleVendors.every((vendor) => selectedIds.has(vendor.id))
 
   const toggleSelected = (id) => {
     setSelectedIds((current) => {
@@ -401,27 +515,47 @@ export default function Vendors({ notify }) {
     })
   }
 
+  const allVisibleSelected = list.items.length > 0 && list.items.every((vendor) => selectedIds.has(vendor.id))
+
   const toggleAllVisible = () => {
     setSelectedIds((current) => {
       const next = new Set(current)
-      if (visibleVendors.every((vendor) => next.has(vendor.id))) {
-        visibleVendors.forEach((vendor) => next.delete(vendor.id))
-      } else {
-        visibleVendors.forEach((vendor) => next.add(vendor.id))
-      }
+      if (list.items.every((vendor) => next.has(vendor.id))) list.items.forEach((vendor) => next.delete(vendor.id))
+      else list.items.forEach((vendor) => next.add(vendor.id))
       return next
     })
+  }
+
+  const bulkDownload = async () => {
+    const ids = [...selectedIds]
+    if (!ids.length || bulkPdfBusy) return
+    setBulkPdfBusy(true)
+    try {
+      const result = await downloadSelectionZip('vendors', ids, 'Selected_Vendors.zip')
+      notify?.(`${result.count || ids.length} vendor PDF${ids.length === 1 ? '' : 's'} downloaded as ${result.filename}`)
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBulkPdfBusy(false)
+    }
   }
 
   const bulkRemove = async () => {
     const ids = [...selectedIds]
     if (!ids.length) return
-    if (!window.confirm(`Delete ${ids.length} selected vendor${ids.length === 1 ? '' : 's'}? Existing assessments keep the vendor name but lose the link.`)) return
+    const approved = await confirm({
+      title: 'Move to Recycle Bin?',
+      recordName: `${ids.length} selected vendor${ids.length === 1 ? '' : 's'}`,
+      description:
+        'The selected vendors disappear from the vendor list and the globe. They stay in the Recycle Bin for 72 hours and can be restored together, with their links, from there.',
+      confirmLabel: `Move ${ids.length} to Recycle Bin`,
+    })
+    if (!approved) return
     try {
       const result = await api.post('/vendors/bulk-delete', { ids })
       notify?.(
-        `${result.deleted} vendor${result.deleted === 1 ? '' : 's'} deleted${
-          result.detachedAssessments ? ` · ${result.detachedAssessments} assessments detached` : ''
+        `${result.deleted} vendor${result.deleted === 1 ? '' : 's'} moved to the Recycle Bin${
+          result.detachedAssessments ? ` · ${result.detachedAssessments} linked record(s) kept for restore` : ''
         }`,
       )
       setSelectedIds(new Set())
@@ -433,41 +567,67 @@ export default function Vendors({ notify }) {
   }
 
   const withoutLocation = useMemo(() => items.filter((vendor) => !vendor.hasLocation), [items])
-  const unresolvedVendors = useMemo(
-    () => items.filter((vendor) => vendor.hasLocation && !vendor.location),
-    [items],
-  )
+  const unresolvedVendors = useMemo(() => items.filter((vendor) => vendor.hasLocation && !vendor.location), [items])
   const unmappedCount = withoutLocation.length + unresolvedVendors.length
 
   const totalVendors = totals?.vendors ?? items.length
-  const selectedCount = selectedKey ? cityVendors.length : countryItems.length
-  const activeCities = useMemo(
-    () => (selectedCountry ? cities.filter((city) => city.countryCode === selectedCountry.code) : cities),
-    [cities, selectedCountry],
-  )
+
+  // Everything the country panel shows is derived from the selected country's
+  // own records: counts, assets and categories are never stored or invented.
+  const countryIntel = useMemo(() => {
+    if (!selectedCountry) return null
+    const vendorsHere = scopedVendors
+    const categories = [...new Set(vendorsHere.map((vendor) => String(vendor.category || '').trim()).filter(Boolean))]
+    return {
+      vendorCount: vendorsHere.length,
+      activeCount: vendorsHere.filter((vendor) => vendor.status === 'active').length,
+      assetCount: vendorsHere.reduce((sum, vendor) => sum + (Number(vendor.assetCount) || 0), 0),
+      locationCount: new Set(vendorsHere.map((vendor) => vendor.location?.key).filter(Boolean)).size,
+      categories,
+      topVendors: [...vendorsHere].sort((a, b) => (b.assetCount || 0) - (a.assetCount || 0)).slice(0, 5),
+    }
+  }, [scopedVendors, selectedCountry])
+
+  const breadcrumb = [
+    { label: 'World', active: !selectedCountry, onClick: resetScope },
+    selectedCountry ? { label: selectedCountry.name, active: true, onClick: () => selectCountry(selectedCountry) } : null,
+  ].filter(Boolean)
 
   const handleSaved = (vendor) => {
     setEditing(null)
     load()
-    const location = vendor?.location
-    if (location) {
-      setSelectedCountry(null)
-      setSelectedCity({
-        key: location.key,
-        city: location.city,
-        state: location.state,
-        country: location.country,
-        countryCode: location.countryCode,
-        latitude: location.latitude,
-        longitude: location.longitude,
-      })
+    const code = vendor?.location?.countryCode
+    if (code) {
+      const country = countries.find((entry) => entry.code === code)
+      if (country) setSelectedCountry({ code: country.code, name: country.name, vendorCount: country.vendorCount })
     }
+  }
+
+  const openVendor = useCallback(
+    (vendor) => {
+      setDetailId(vendor.id)
+      const code = vendor.location?.countryCode
+      if (code && selectedCountry?.code !== code) {
+        const country = countries.find((entry) => entry.code === code)
+        if (country) setSelectedCountry({ code: country.code, name: country.name, vendorCount: country.vendorCount })
+      }
+    },
+    [countries, selectedCountry],
+  )
+
+  const openProfile = (vendor) => {
+    setDetailId(null)
+    setExpandedId(vendor.id)
+    window.requestAnimationFrame(() => {
+      document.querySelector(`[data-vendor-id="${vendor.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
   }
 
   const unmappedEntries = useMemo(
     () => [
-      ...withoutLocation.map((vendor) => ({ name: vendor.name, city: '', state: '', reason: 'No city recorded' })),
+      ...withoutLocation.map((vendor) => ({ vendor, name: vendor.name, city: '', state: '', reason: 'No city recorded' })),
       ...unresolvedVendors.map((vendor) => ({
+        vendor,
         name: vendor.name,
         city: vendor.city,
         state: vendor.state,
@@ -480,8 +640,8 @@ export default function Vendors({ notify }) {
   return (
     <div className="fade-in">
       <PageHeader
-        title="Vendors"
-        description="Every vendor is placed on the global map from its own country, state and city. Select a country or city to see the vendors registered there, and export any vendor's complete record as a PDF."
+        title="Global Vendor Intelligence"
+        description="A country-level view of the vendor network. Search a country or vendor, open a country to read its vendor profile, and open any vendor without leaving the map."
         actions={
           isAdmin ? (
             <button type="button" className="btn btn-primary" onClick={() => setEditing({ ...EMPTY_FORM })}>
@@ -491,413 +651,424 @@ export default function Vendors({ notify }) {
         }
       />
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="gi-stats">
         {[
           { label: 'Vendors', value: totalVendors },
-          { label: 'Countries covered', value: totals?.countries ?? countries.length },
-          { label: 'Cities covered', value: totals?.cities ?? cities.length },
-          { label: 'Unmapped locations', value: unmappedCount },
+          { label: 'Countries', value: totals?.countries ?? countries.length, onClick: selectedCountry ? resetScope : undefined },
+          { label: 'Cities', value: totals?.cities ?? 0 },
+          { label: 'Active', value: totals?.active ?? 0 },
+          { label: 'Inactive', value: totals?.inactive ?? 0 },
+          { label: 'Unmapped', value: unmappedCount },
         ].map((stat) => (
-          <div key={stat.label} className="card px-4 py-3">
-            <div className="text-[11.5px] font-medium uppercase tracking-[0.05em] faint">{stat.label}</div>
-            <div className="mono mt-1 text-[19px] font-semibold tracking-[-0.02em]">{stat.value}</div>
-          </div>
+          <button
+            key={stat.label}
+            type="button"
+            className={`gi-stat ${stat.onClick ? 'is-action' : ''}`}
+            onClick={stat.onClick}
+            disabled={!stat.onClick}
+          >
+            <span className="gi-stat-label">{stat.label}</span>
+            <strong className="gi-stat-value">{stat.value}</strong>
+          </button>
         ))}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr] xl:items-start">
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="Global Vendor Network"
-            subtitle={
-              selectedCity
-                ? `Showing ${placeLabel(selectedCity.city, selectedCity.country)} — select again to clear`
-                : selectedCountry
-                  ? `Showing all vendors in ${selectedCountry.name}`
-                  : 'Drag the globe to explore; every vendor city is resolved automatically'
-            }
-            action={
+      <div className="gi-shell">
+        <Card className="overflow-hidden gi-globe-card">
+          <div className="gi-globe-head">
+            <nav className="gi-breadcrumb" aria-label="Map location">
               <button
                 type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSelectedCity(null)
-                  setSelectedCountry(null)
-                }}
-                disabled={!selectedCity && !selectedCountry}
+                className="gi-back"
+                onClick={resetScope}
+                disabled={!selectedCountry}
+                aria-label="Back to the global view"
               >
+                <ArrowLeft size={13} />
+              </button>
+              {breadcrumb.map((crumb, index) => (
+                <span key={`${crumb.label}-${index}`} className="gi-crumb-group">
+                  {index ? <span className="gi-crumb-sep">›</span> : null}
+                  <button type="button" className={`gi-crumb ${crumb.active ? 'is-current' : ''}`} onClick={crumb.onClick}>
+                    {crumb.label}
+                  </button>
+                </span>
+              ))}
+            </nav>
+            <div className="gi-scope-meta">
+              <span className="mono">{selectedCountry ? scopedVendors.length : totalVendors}</span>
+              vendors in view
+              <button type="button" className="btn btn-sm" onClick={resetScope} disabled={!selectedCountry && !search}>
                 Reset
               </button>
-            }
-          />
-          <div className="p-3 sm:p-5">
+            </div>
+          </div>
+
+          <div className="gi-map">
             <WorldMap
-              cities={cities}
+              countries={countries}
               vendors={items}
-              selectedCity={selectedCity}
-              onSelectCity={selectCity}
               selectedCountry={selectedCountry}
               onSelectCountry={selectCountry}
-              onSelectVendor={(vendor) => {
-                setFocusVendorId(vendor.id)
-                setExpandedId(vendor.id)
-              }}
+              onSelectVendor={openVendor}
               searchTerm={search}
               onSearchChange={setSearch}
-              visibleKeys={visibleKeys}
-              focusPoint={focusPoint}
             />
-
-            {countries.length ? (
-              <div className="mt-3">
-                <div className="vendor-chip-label">
-                  <Globe2 size={12} /> Countries
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {countries.map((country) => {
-                    const active = selectedCountry?.code === country.code
-                    return (
-                      <button
-                        key={country.code}
-                        type="button"
-                        className={`chip ${active ? 'on' : ''}`}
-                        onClick={() =>
-                          selectCountry(
-                            active
-                              ? null
-                              : {
-                                  code: country.code,
-                                  name: country.name,
-                                  vendorCount: country.vendorCount,
-                                },
-                          )
-                        }
-                      >
-                        {country.name} · {country.vendorCount}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            ) : null}
-
-            <div className="mt-3">
-              <div className="vendor-chip-label">
-                <MapPin size={12} /> Cities
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {activeCities.map((city) => {
-                  const active = selectedKey === city.key
-                  return (
-                    <button
-                      key={city.key}
-                      type="button"
-                      className={`chip ${active ? 'on' : ''}`}
-                      onClick={() =>
-                        selectCity(
-                          active
-                            ? null
-                            : {
-                                key: city.key,
-                                city: city.city,
-                                state: city.state,
-                                country: city.country,
-                                countryCode: city.countryCode,
-                                latitude: city.latitude,
-                                longitude: city.longitude,
-                              },
-                        )
-                      }
-                    >
-                      {city.city} · {city.vendorCount}
-                    </button>
-                  )
-                })}
-                {!activeCities.length && !loading ? (
-                  <span className="text-[12px] faint">No vendor locations recorded yet.</span>
-                ) : null}
-              </div>
-            </div>
-
-            {unmappedEntries.length ? (
-              <div className="unmapped-vendors">
-                <div className="unmapped-vendors-head">
-                  <span className="inline-flex items-center gap-1.5">
-                    <MapPin size={13} /> Unmapped locations
-                  </span>
-                  <span className="mono faint">{unmappedEntries.length}</span>
-                </div>
-                <p className="unmapped-vendors-note">
-                  These vendors cannot be placed on the globe yet. Add a city (and country where the name repeats), or correct a
-                  city that could not be located, and the marker appears automatically.
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {unmappedEntries.map((entry) => {
-                    const vendor = items.find((item) => item.name === entry.name)
-                    return (
-                      <button
-                        key={`${entry.name}-${entry.city}`}
-                        type="button"
-                        className="chip"
-                        onClick={() => (isAdmin && vendor ? setEditing(vendor) : null)}
-                        title={entry.reason}
-                      >
-                        {entry.name}
-                        {entry.city ? ` · ${entry.city}` : ''}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            ) : null}
           </div>
-        </Card>
 
-        <Card>
-          <CardHeader
-            title={
-              selectedCity
-                ? `Vendors in ${selectedCity.city}`
-                : selectedCountry
-                  ? `Vendors in ${selectedCountry.name}`
-                  : 'All Vendors'
-            }
-            subtitle={
-              selectedCity
-                ? `${placeLabel(selectedCity.city, selectedCity.state, selectedCity.country)} · ${selectedCount} vendor${
-                    selectedCount === 1 ? '' : 's'
-                  }`
-                : selectedCountry
-                  ? `${selectedCountry.name} · ${selectedCount} vendor${selectedCount === 1 ? '' : 's'}`
-                  : `${items.length} record${items.length === 1 ? '' : 's'}`
-            }
-            action={
-              <div className="flex items-center gap-2">
-                <div className="input-group input-group-sm">
-                  <Search size={14} />
-                  <input className="input" placeholder="Search vendors" value={search} onChange={(event) => setSearch(event.target.value)} />
-                </div>
-                {selectedCity || selectedCountry ? (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => {
-                      setSelectedCity(null)
-                      setSelectedCountry(null)
-                    }}
-                    aria-label="Clear selection"
-                  >
-                    <X size={14} />
-                  </button>
-                ) : null}
-              </div>
-            }
-          />
-
-          {selectedCity ? (
-            <div className="city-panel-summary">
-              <div>
-                <div className="city-panel-label">Selected city</div>
-                <div className="city-panel-name">
-                  {selectedCity.city}
-                  {selectedCity.country ? `, ${selectedCity.country}` : ''}
-                </div>
-              </div>
-              <div className="city-panel-stats">
-                <div>
-                  <span>Total vendors</span>
-                  <strong>{selectedCount}</strong>
-                </div>
-                <div>
-                  <span>Assessments</span>
-                  <strong>{cities.find((city) => city.key === selectedKey)?.assessmentCount || 0}</strong>
-                </div>
-              </div>
+          <div className="gi-chips">
+            <div className="vendor-chip-label">
+              <Globe2 size={12} /> Vendors by country
             </div>
-          ) : selectedCountry ? (
-            <div className="city-panel-summary">
-              <div>
-                <div className="city-panel-label">Selected country</div>
-                <div className="city-panel-name">{selectedCountry.name}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {countries.map((country) => (
+                <button
+                  key={country.code}
+                  type="button"
+                  className={`chip ${selectedCountry?.code === country.code ? 'on' : ''}`}
+                  onClick={() =>
+                    selectCountry(
+                      selectedCountry?.code === country.code
+                        ? null
+                        : { code: country.code, name: country.name, vendorCount: country.vendorCount },
+                    )
+                  }
+                >
+                  {country.name} · {country.vendorCount}
+                </button>
+              ))}
+              {!countries.length && !loading ? <span className="text-[12px] faint">No mapped countries yet.</span> : null}
+            </div>
+          </div>
+
+          {unmappedEntries.length ? (
+            <div className="unmapped-vendors">
+              <div className="unmapped-vendors-head">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin size={13} /> Unmapped locations
+                </span>
+                <span className="mono faint">{unmappedEntries.length}</span>
               </div>
-              <div className="city-panel-stats">
-                <div>
-                  <span>Vendors</span>
-                  <strong>{selectedCount}</strong>
-                </div>
-                <div>
-                  <span>Cities</span>
-                  <strong>{activeCities.length}</strong>
-                </div>
+              <p className="unmapped-vendors-note">
+                These vendors have no usable coordinates yet, so they are never invented onto the map. Add a city (and country where the name
+                repeats) and the marker appears automatically.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {unmappedEntries.map((entry) => (
+                  <button
+                    key={`${entry.name}-${entry.city}`}
+                    type="button"
+                    className="chip"
+                    onClick={() => (isAdmin ? setEditing(entry.vendor) : openVendor(entry.vendor))}
+                    title={entry.reason}
+                  >
+                    {entry.name}
+                    {entry.city ? ` · ${entry.city}` : ''}
+                  </button>
+                ))}
               </div>
             </div>
           ) : null}
+        </Card>
 
-          {isAdmin && selectedIds.size ? (
-            <div className="vendor-bulkbar">
-              <span><strong>{selectedIds.size}</strong> selected</span>
-              <div className="ml-auto flex items-center gap-2">
-                <button type="button" className="btn btn-sm" onClick={() => setSelectedIds(new Set())}>Clear</button>
-                <button type="button" className="btn btn-sm" onClick={bulkRemove} style={{ color: 'var(--red)' }}>
-                  <Trash2 size={13} /> Delete selected
+        <div className="gi-results">
+          {selectedCountry && countryIntel ? (
+            <aside className="gi-country-panel" aria-label={`${selectedCountry.name} intelligence`}>
+              <div className="gi-country-head">
+                <span className="gi-country-kicker">Country intelligence</span>
+                <button type="button" className="gi-country-close" onClick={resetScope} aria-label="Close country panel">
+                  <X size={14} />
+                </button>
+              </div>
+
+              <div className="gi-country-title">
+                <h3>{selectedCountry.name}</h3>
+                <span className="gi-country-code mono">{selectedCountry.code}</span>
+              </div>
+
+              <div className="gi-country-stats">
+                <div>
+                  <span>Vendors</span>
+                  <strong>{countryIntel.vendorCount}</strong>
+                </div>
+                <div>
+                  <span>Active</span>
+                  <strong>{countryIntel.activeCount}</strong>
+                </div>
+                <div>
+                  <span>Assets</span>
+                  <strong>{countryIntel.assetCount}</strong>
+                </div>
+                <div>
+                  <span>Locations</span>
+                  <strong>{countryIntel.locationCount}</strong>
+                </div>
+              </div>
+
+              <div className="gi-country-block">
+                <div className="gi-country-label">Vendor categories</div>
+                <div className="gi-country-cats">
+                  {countryIntel.categories.length ? (
+                    countryIntel.categories.slice(0, 5).map((category) => (
+                      <span key={category} className="gi-country-cat">
+                        {category}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="gi-country-empty">No categories recorded</span>
+                  )}
+                  {countryIntel.categories.length > 5 ? (
+                    <span className="gi-country-cat">+{countryIntel.categories.length - 5} more</span>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="gi-country-block">
+                <div className="gi-country-label">
+                  Vendors <span className="mono">{countryIntel.vendorCount}</span>
+                </div>
+                <div className="gi-country-vendors">
+                  {countryIntel.topVendors.map((vendor) => (
+                    <button key={vendor.id} type="button" className="gi-country-vendor" onClick={() => openVendor(vendor)}>
+                      <span className={`gi-country-vendor-dot ${vendor.status === 'active' ? 'is-active' : ''}`} />
+                      <span className="gi-country-vendor-name">{vendor.name}</span>
+                      <span className="gi-country-vendor-meta">{vendor.city || '—'}</span>
+                    </button>
+                  ))}
+                  {countryIntel.vendorCount > countryIntel.topVendors.length ? (
+                    <p className="gi-country-more">All {countryIntel.vendorCount} vendors are listed below.</p>
+                  ) : null}
+                </div>
+              </div>
+            </aside>
+          ) : null}
+
+          <Card>
+            <CardHeader
+              title={selectedCountry ? `Vendors in ${selectedCountry.name}` : 'Vendor directory'}
+              subtitle={`${list.total} record${list.total === 1 ? '' : 's'}${term ? ` matching “${search.trim()}”` : ''}${
+                selectedCountry ? ` · ${countryIntel?.locationCount ?? 0} locations` : ''
+              }`}
+              action={
+                <div className="gi-list-tools">
+                  <select className="input gi-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by vendor status">
+                    <option value="all">All statuses</option>
+                    <option value="active">Active only</option>
+                    <option value="inactive">Inactive only</option>
+                  </select>
+                  <select className="input gi-select" value={`${sort}:${dir}`} onChange={(event) => {
+                    const [nextSort, nextDir] = event.target.value.split(':')
+                    setSort(nextSort)
+                    setDir(nextDir)
+                  }} aria-label="Sort vendors">
+                    {SORT_OPTIONS.map((option) => (
+                      <option key={`${option.value}:asc`} value={`${option.value}:asc`}>{option.label} ↑</option>
+                    ))}
+                    {SORT_OPTIONS.map((option) => (
+                      <option key={`${option.value}:desc`} value={`${option.value}:desc`}>{option.label} ↓</option>
+                    ))}
+                  </select>
+                </div>
+              }
+            />
+
+            {isAdmin && selectedIds.size ? (
+              <div className="vendor-bulkbar">
+                <span><strong>{selectedIds.size}</strong> selected</span>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <button type="button" className="btn btn-sm" onClick={bulkDownload} disabled={bulkPdfBusy}>
+                    <FileDown size={13} /> {bulkPdfBusy ? 'Preparing PDFs…' : 'Download selected as PDF'}
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setSelectedIds(new Set())}>Clear</button>
+                  <button type="button" className="btn btn-sm" onClick={bulkRemove} style={{ color: 'var(--red)' }}>
+                    <Trash2 size={13} /> Delete selected
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {isAdmin && list.items.length ? (
+              <div className="vendor-selectall">
+                <label>
+                  <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} />
+                  Select all {list.items.length} on this page
+                </label>
+              </div>
+            ) : null}
+
+            <div className="vendor-list gi-vendor-list">
+              {error ? <div className="p-4 text-[12px]" style={{ color: 'var(--red)' }}>{error}</div> : null}
+              {listLoading ? (
+                <div className="gi-list-loading"><div className="map-spinner" /> Loading vendors…</div>
+              ) : null}
+              {!listLoading && !list.items.length && !error ? (
+                <EmptyState
+                  icon={Building2}
+                  title={
+                    statusFilter !== 'all'
+                      ? `No ${statusFilter} vendors here`
+                      : term
+                        ? 'No matching vendors'
+                        : selectedCountry
+                          ? 'No vendors in this country'
+                          : 'No vendors yet'
+                  }
+                  description={
+                    statusFilter !== 'all'
+                      ? 'Vendors become active once an assessment or licence references them; switch back to all statuses to see every record.'
+                      : term
+                        ? 'Try a partial name, city, country, address or postal code.'
+                        : 'Administrators can add the first vendor, or import assessments that reference existing vendors.'
+                  }
+                />
+              ) : null}
+
+              {list.items.map((vendor) => {
+                const expanded = expandedId === vendor.id
+                const located = Boolean(vendor.location)
+                const country = vendor.location?.country || vendor.country
+                return (
+                  <div
+                    key={vendor.id}
+                    data-vendor-id={vendor.id}
+                    className={`vendor-row ${expanded ? 'is-expanded' : ''}`}
+                  >
+                    {isAdmin ? (
+                      <label className="vendor-cell-select">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(vendor.id)}
+                          onChange={() => toggleSelected(vendor.id)}
+                          aria-label={`Select ${vendor.name}`}
+                        />
+                      </label>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="vendor-row-main"
+                      onClick={() => {
+                        setExpandedId(expanded ? null : vendor.id)
+                        openVendor(vendor)
+                      }}
+                      aria-expanded={expanded}
+                    >
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-[13px] font-semibold">{vendor.name}</span>
+                          {vendor.category ? <Badge tone="neutral">{vendor.category}</Badge> : null}
+                          {vendor.status ? (
+                            <Badge tone={vendor.status === 'active' ? 'green' : 'neutral'}>{vendor.status === 'active' ? 'Active' : 'Inactive'}</Badge>
+                          ) : null}
+                          {vendor.hasLocation && !located ? <Badge tone="amber">Location unresolved</Badge> : null}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] muted">
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin size={12} />
+                            {vendor.hasLocation ? placeLabel(vendor.city, vendor.state, country) : <span className="faint">Location not provided</span>}
+                          </span>
+                          {vendor.contactPerson ? <span className="inline-flex items-center gap-1"><User size={12} /> {vendor.contactPerson}</span> : null}
+                          {vendor.phone ? <span className="inline-flex items-center gap-1"><Phone size={12} /> {vendor.phone}</span> : null}
+                          {vendor.email ? <span className="inline-flex items-center gap-1"><Mail size={12} /> {vendor.email}</span> : null}
+                        </div>
+                        {vendor.address ? <div className="mt-1 text-[11.5px] faint">{vendor.address}</div> : null}
+                      </div>
+                      <span className="flex-none faint" aria-hidden="true">
+                        {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </span>
+                    </button>
+
+                    {expanded ? (
+                      <div className="vendor-detail-grid">
+                        <div><span>Vendor ID</span><strong className="mono">{vendor.id}</strong></div>
+                        <div><span>Category</span><strong>{vendor.category || '—'}</strong></div>
+                        <div><span>Contact person</span><strong>{vendor.contactPerson || '—'}</strong></div>
+                        <div><span>Email</span><strong>{vendor.email || '—'}</strong></div>
+                        <div><span>Phone</span><strong>{vendor.phone || '—'}</strong></div>
+                        <div><span>Address</span><strong>{vendor.address || '—'}</strong></div>
+                        <div><span>City / State</span><strong>{vendor.hasLocation ? `${vendor.city}, ${vendor.state}` : 'Not provided'}</strong></div>
+                        <div><span>Country</span><strong>{country || 'Not provided'}</strong></div>
+                        <div>
+                          <span>Map position</span>
+                          <strong>
+                            {located
+                              ? `${Number(vendor.location.latitude).toFixed(3)}, ${Number(vendor.location.longitude).toFixed(3)}`
+                              : 'Not resolved'}
+                          </strong>
+                        </div>
+                        <div><span>Linked assessments</span><strong>{vendor.assessmentCount ?? '—'}</strong></div>
+                        <div><span>Linked licences</span><strong>{vendor.softwareCount ?? '—'}</strong></div>
+                        <div><span>Notes</span><strong>{vendor.notes || '—'}</strong></div>
+                        <div className="vendor-detail-actions">
+                          <span>Vendor record</span>
+                          <button type="button" className="btn btn-sm" onClick={() => exportPdf(vendor)} disabled={pdfBusy === vendor.id}>
+                            <FileDown size={13} /> {pdfBusy === vendor.id ? 'Preparing PDF…' : 'Export PDF'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="vendor-row-actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => exportPdf(vendor)}
+                        aria-label={`Export ${vendor.name} as PDF`}
+                        title="Export vendor record as PDF"
+                        disabled={pdfBusy === vendor.id}
+                      >
+                        <FileDown size={14} />
+                      </button>
+                      {isAdmin ? (
+                        <>
+                          <button type="button" className="icon-btn" onClick={() => setEditing(vendor)} aria-label={`Edit ${vendor.name}`}>
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => remove(vendor)}
+                            aria-label={`Delete ${vendor.name}`}
+                            style={{ color: 'var(--red)' }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="gi-pager">
+              <span className="faint">
+                Page {list.page} of {list.pages} · {list.total} vendor{list.total === 1 ? '' : 's'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button type="button" className="icon-btn" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={list.page <= 1 || listLoading} aria-label="Previous page">
+                  <ChevronLeft size={14} />
+                </button>
+                <button type="button" className="icon-btn" onClick={() => setPage((current) => Math.min(list.pages, current + 1))} disabled={list.page >= list.pages || listLoading} aria-label="Next page">
+                  <ChevronRight size={14} />
                 </button>
               </div>
             </div>
-          ) : null}
-
-          {isAdmin && visibleVendors.length ? (
-            <div className="vendor-selectall">
-              <label>
-                <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} />
-                Select all {visibleVendors.length} visible
-              </label>
-            </div>
-          ) : null}
-
-          <div className="vendor-list">
-            {error ? <div className="p-4 text-[12px]" style={{ color: 'var(--red)' }}>{error}</div> : null}
-            {!loading && !visibleVendors.length && !error ? (
-              <EmptyState
-                icon={Building2}
-                title={search ? 'No matching vendors' : selectedCity ? 'No vendors in this city' : selectedCountry ? 'No vendors in this country' : 'No vendors yet'}
-                description={
-                  search
-                    ? 'Try a different name, city, country or contact.'
-                    : 'Administrators can add the first vendor, or import assessments that reference existing vendors.'
-                }
-              />
-            ) : null}
-
-            {visibleVendors.map((vendor) => {
-              const expanded = expandedId === vendor.id
-              const located = Boolean(vendor.location)
-              const country = vendor.location?.country || vendor.country
-              return (
-                <div
-                  key={vendor.id}
-                  className={`vendor-row ${expanded ? 'is-expanded' : ''} ${focusVendorId === vendor.id ? 'is-focused' : ''}`}
-                >
-                  {isAdmin ? (
-                    <label className="vendor-cell-select">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(vendor.id)}
-                        onChange={() => toggleSelected(vendor.id)}
-                        aria-label={`Select ${vendor.name}`}
-                      />
-                    </label>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="vendor-row-main"
-                    onClick={() => {
-                      setExpandedId(expanded ? null : vendor.id)
-                      // Opening a record with a location turns the globe to it.
-                      if (!expanded && vendor.location) {
-                        setFocusPoint({
-                          at: Date.now(),
-                          key: vendor.location.key,
-                          latitude: vendor.location.latitude,
-                          longitude: vendor.location.longitude,
-                        })
-                      }
-                    }}
-                    aria-expanded={expanded}
-                  >
-                    <div className="min-w-0 flex-1 text-left">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[13px] font-semibold">{vendor.name}</span>
-                        {vendor.category ? <Badge tone="neutral">{vendor.category}</Badge> : null}
-                        {vendor.hasLocation && !located ? <Badge tone="amber">Location unresolved</Badge> : null}
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] muted">
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin size={12} />
-                          {vendor.hasLocation ? (
-                            placeLabel(vendor.city, vendor.state, country)
-                          ) : (
-                            <span className="faint">Location not provided</span>
-                          )}
-                        </span>
-                        {vendor.contactPerson ? <span className="inline-flex items-center gap-1"><User size={12} /> {vendor.contactPerson}</span> : null}
-                        {vendor.phone ? <span className="inline-flex items-center gap-1"><Phone size={12} /> {vendor.phone}</span> : null}
-                        {vendor.email ? <span className="inline-flex items-center gap-1"><Mail size={12} /> {vendor.email}</span> : null}
-                      </div>
-                      {vendor.address ? <div className="mt-1 text-[11.5px] faint">{vendor.address}</div> : null}
-                    </div>
-                    <span className="flex-none faint" aria-hidden="true">
-                      {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                    </span>
-                  </button>
-
-                  {expanded ? (
-                    <div className="vendor-detail-grid">
-                      <div><span>Vendor</span><strong>{vendor.name}</strong></div>
-                      <div><span>Category</span><strong>{vendor.category || '—'}</strong></div>
-                      <div><span>Contact person</span><strong>{vendor.contactPerson || '—'}</strong></div>
-                      <div><span>Email</span><strong>{vendor.email || '—'}</strong></div>
-                      <div><span>Phone</span><strong>{vendor.phone || '—'}</strong></div>
-                      <div><span>Address</span><strong>{vendor.address || '—'}</strong></div>
-                      <div><span>City / State</span><strong>{vendor.hasLocation ? `${vendor.city}, ${vendor.state}` : 'Not provided'}</strong></div>
-                      <div><span>Country</span><strong>{country || 'Not provided'}</strong></div>
-                      <div>
-                        <span>Map position</span>
-                        <strong>
-                          {located
-                            ? `${Number(vendor.location.latitude).toFixed(3)}, ${Number(vendor.location.longitude).toFixed(3)}`
-                            : 'Not resolved'}
-                        </strong>
-                      </div>
-                      <div><span>Linked assessments</span><strong>{vendor.assessmentCount ?? '—'}</strong></div>
-                      <div><span>Notes</span><strong>{vendor.notes || '—'}</strong></div>
-                      <div className="vendor-detail-actions">
-                        <span>Vendor record</span>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => exportPdf(vendor)}
-                          disabled={pdfBusy === vendor.id}
-                        >
-                          <FileDown size={13} /> {pdfBusy === vendor.id ? 'Preparing PDF…' : 'Export PDF'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="vendor-row-actions">
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => exportPdf(vendor)}
-                      aria-label={`Export ${vendor.name} as PDF`}
-                      title="Export vendor record as PDF"
-                      disabled={pdfBusy === vendor.id}
-                    >
-                      <FileDown size={14} />
-                    </button>
-                    {isAdmin ? (
-                      <>
-                        <button type="button" className="icon-btn" onClick={() => setEditing(vendor)} aria-label={`Edit ${vendor.name}`}>
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          onClick={() => remove(vendor)}
-                          aria-label={`Delete ${vendor.name}`}
-                          style={{ color: 'var(--red)' }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </Card>
+          </Card>
+        </div>
       </div>
+
+      <VendorDrawer
+        vendorId={detailId}
+        onClose={() => setDetailId(null)}
+        onOpenProfile={openProfile}
+        onExport={exportPdf}
+        onEdit={(vendor) => {
+          setDetailId(null)
+          setEditing(vendor)
+        }}
+        isAdmin={isAdmin}
+        pdfBusy={pdfBusy}
+      />
 
       {editing ? (
         <VendorForm

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import * as XLSX from 'xlsx'
 import { detectSheetStructure } from '../../src/lib/excel.js'
 import {
@@ -211,12 +212,9 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
     throw new HttpError(413, `This sheet has ${structure.rows.length} rows; the limit is ${MAX_SHEET_ROWS}. Split the file and import in parts.`)
   }
 
-  const mappedKeys = Object.keys(mapping).filter((key) => mapping[key] != null)
+  // Nothing in a sheet is mandatory: a workbook without a PO Date column or an
+  // identity column still imports, and each row keeps whatever cells it has.
   const missingMandatory = []
-  const hasIdentity = ['assetId', 'serial', 'projectId', 'memo'].some((key) => mappedKeys.includes(key))
-  if (!hasIdentity) missingMandatory.push('Asset ID, Serial Number, Project ID or Memo header/Description column')
-  // Year/quarter are derived from PO Date, so the column is mandatory.
-  if (mapping.poDate == null) missingMandatory.push('PO Date column')
 
   const duplicates = detectDuplicateHeaders(structure.headers)
   const standard = {
@@ -246,6 +244,14 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
     const cells = row.cells
     const input = inputFromCells(cells, mapping)
     const result = normalizeAssessment(input, { source: 'excel' })
+    // A row with no identity column still needs a stable key, so it is
+    // identified by its own cells: re-uploading the same sheet skips it.
+    if (!result.record.dedupeKey) {
+      result.record.dedupeKey = crypto
+        .createHash('sha256')
+        .update(`${JSON.stringify(cells)}|${result.record.assessmentYear || ''}|${result.record.assessmentQuarter || ''}`)
+        .digest('hex')
+    }
     const dupes = []
     if (result.record.dedupeKey) {
       if (seenKeys.has(result.record.dedupeKey)) dupes.push('Duplicate of an earlier row in this file')

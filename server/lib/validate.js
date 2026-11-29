@@ -222,6 +222,12 @@ function dateField(value, label, errors) {
 export function normalizeAssessment(input, { source = 'manual' } = {}) {
   const errors = []
   const warnings = []
+  // An Excel upload never rejects a row for a blank cell: a missing identity,
+  // a blank PO Date or an unreadable optional value is reported as a warning
+  // and the row is imported with whatever the sheet contains. Manual entry
+  // keeps the strict rules.
+  const lenient = source === 'excel'
+  const fieldErrors = lenient ? warnings : errors
 
   const assetId = cleanText(input.assetId, 120)
   const serial = cleanText(input.serial, 160)
@@ -229,17 +235,33 @@ export function normalizeAssessment(input, { source = 'manual' } = {}) {
   const memo = cleanText(input.memo, 400)
 
   if (!assetId && !serial && !projectId && !memo) {
-    errors.push('Requires an Asset ID, Serial Number, Project ID or Memo header/Description')
+    if (lenient) warnings.push('No Asset ID, Serial Number, Project ID or Memo; the row was kept and identified by its contents')
+    else errors.push('Requires an Asset ID, Serial Number, Project ID or Memo header/Description')
   }
 
-  // Financial year and quarter always come from the PO Date.
-  const poDate = classifyPoDate(input.poDate)
-  if (poDate.error) errors.push(poDate.error)
+  // Financial year and quarter normally come from the PO Date. When that cell
+  // is blank an import falls back to the Purchase Date and then to today, so
+  // the record is still stored; the PO Date itself stays empty.
+  let poDate = classifyPoDate(input.poDate)
+  if (poDate.error) {
+    if (!lenient) {
+      errors.push(poDate.error)
+    } else {
+      const fallback = parseAssessmentDate(input.purchaseDate)
+      const now = new Date()
+      const year = fallback?.year ?? now.getUTCFullYear()
+      const month = fallback?.month ?? now.getUTCMonth() + 1
+      warnings.push(
+        `PO Date was blank or unreadable, so year and quarter were taken from ${fallback ? 'the Purchase Date' : 'the current period'}`,
+      )
+      poDate = { iso: null, year, quarter: quarterForMonth(month), month }
+    }
+  }
 
   const quantityRaw = input.quantity
   let quantity = parseNumber(quantityRaw)
   if (quantity != null && quantity < 1) {
-    errors.push('Quantity must be 1 or more')
+    fieldErrors.push('Quantity must be 1 or more')
   }
   if (quantity == null) quantity = 1
   quantity = Math.max(1, Math.round(quantity))
@@ -291,19 +313,19 @@ export function normalizeAssessment(input, { source = 'manual' } = {}) {
     memo,
     bau: cleanText(input.bau, 60),
     remarks: cleanText(input.remarks, 2000),
-    costQ1: numberField(input.costQ1, 'Cost Q1', errors),
-    costQ2: numberField(input.costQ2, 'Cost Q2', errors),
-    costQ3: numberField(input.costQ3, 'Cost Q3', errors),
-    costQ4: numberField(input.costQ4, 'Cost Q4', errors),
-    totalBudgetFy: numberField(input.totalBudgetFy, 'Total Budget FY', errors),
-    spendFy: numberField(input.spendFy, 'Spend FY', errors),
-    savings: numberField(input.savings, 'Savings', errors),
-    excess: numberField(input.excess, 'Excess', errors),
+    costQ1: numberField(input.costQ1, 'Cost Q1', fieldErrors),
+    costQ2: numberField(input.costQ2, 'Cost Q2', fieldErrors),
+    costQ3: numberField(input.costQ3, 'Cost Q3', fieldErrors),
+    costQ4: numberField(input.costQ4, 'Cost Q4', fieldErrors),
+    totalBudgetFy: numberField(input.totalBudgetFy, 'Total Budget FY', fieldErrors),
+    spendFy: numberField(input.spendFy, 'Spend FY', fieldErrors),
+    savings: numberField(input.savings, 'Savings', fieldErrors),
+    excess: numberField(input.excess, 'Excess', fieldErrors),
     // PO / PR stay text so leading zeros and alphanumerics survive.
     po: cleanText(input.po, 80),
     poDate: poDate.iso || null,
     pr: cleanText(input.pr, 80),
-    prDate: dateField(input.prDate, 'PR Date', errors),
+    prDate: dateField(input.prDate, 'PR Date', fieldErrors),
 
     source,
     issues: [...errors, ...warnings],

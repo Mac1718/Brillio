@@ -18,6 +18,9 @@ import analyticsRoutes from './routes/analytics.js'
 import datasetRoutes from './routes/dataset.js'
 import softwareRoutes from './routes/software.js'
 import adminRoutes from './routes/admin.js'
+import recycleBinRoutes from './routes/recycleBin.js'
+import exportRoutes from './routes/exports.js'
+import { cleanupExpired } from './lib/recycleBin.js'
 
 const app = express()
 
@@ -75,6 +78,8 @@ app.use('/api/analytics', analyticsRoutes)
 app.use('/api/dataset', datasetRoutes)
 app.use('/api/software', softwareRoutes)
 app.use('/api/admin', adminRoutes)
+app.use('/api/recycle-bin', recycleBinRoutes)
+app.use('/api/exports', exportRoutes)
 
 app.use('/api', (req, res) => {
   res.status(404).json({ error: `No API route for ${req.method} ${req.originalUrl}` })
@@ -136,6 +141,21 @@ async function start() {
   await initDb()
   await migrate()
   await ensureBootstrapAdmin()
+
+  // Recycle-bin expiry runs on the server, never in the browser. Expired
+  // snapshots are only removed once their full 72 hours have elapsed.
+  const sweep = async () => {
+    try {
+      const removed = await cleanupExpired()
+      if (removed) console.log(`[brillo] permanently removed ${removed} expired recycle bin record(s)`)
+    } catch (error) {
+      console.error('[brillo] recycle bin cleanup failed', error)
+    }
+  }
+  await sweep()
+  const cleanupTimer = setInterval(sweep, 10 * 60 * 1000)
+  cleanupTimer.unref?.()
+
   const server = app.listen(config.port, process.env.HOST || '0.0.0.0', () => {
     console.log(`[brillo] API listening on http://localhost:${config.port} (${config.isProd ? 'production' : 'development'})`)
   })

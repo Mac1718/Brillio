@@ -69,17 +69,19 @@ export function dedupeKeyForSoftware({ name, purchasedDate, expiryDate }) {
 }
 
 /** Validation shared by create and update so both paths behave identically. */
-export function normalizeSoftware(input, { partial = false } = {}) {
+export function normalizeSoftware(input, { partial = false, lenient = false } = {}) {
   const errors = {}
 
+  // lenient is used by the Excel importer: a blank cell is never a reason to
+  // reject a row, so the record keeps whatever values the sheet provides.
   const name = text(input.name, 200)
-  if (!partial || input.name !== undefined) {
+  if (!lenient && (!partial || input.name !== undefined)) {
     if (!name) errors.name = 'Software name is required'
   }
 
   const parseRequiredDate = (value, key, label) => {
     if (value == null || String(value).trim() === '') {
-      if (!partial || input[key] !== undefined) errors[key] = `${label} is required`
+      if (!lenient && (!partial || input[key] !== undefined)) errors[key] = `${label} is required`
       return null
     }
     const parts = parseAssessmentDate(value)

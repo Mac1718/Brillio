@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowDownUp, Boxes, CalendarClock, Download, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
+import BulkBar from '../components/BulkBar'
+import { downloadRecordPdf, downloadSelectionZip } from '../lib/downloads'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
 import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
 import SamImportPanel from '../components/SamImportPanel'
 import { api, toQueryString } from '../lib/api'
+import { useConfirm } from '../components/ConfirmDialog'
 import { useAuth } from '../auth/AuthContext'
 
 const EMPTY = {
@@ -162,6 +165,8 @@ export default function Sam({ notify, refreshKey = 0 }) {
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
   const [uploading, setUploading] = useState(false)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [bulk, setBulk] = useState({ busy: false, label: '' })
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -187,11 +192,85 @@ export default function Sam({ notify, refreshKey = 0 }) {
 
   const update = (key) => (event) => setFilters((prev) => ({ ...prev, [key]: event.target.value }))
 
+  const confirm = useConfirm()
+
+  const toggleSelected = (id) =>
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const allPageSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id))
+  const togglePage = () =>
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (items.every((item) => next.has(item.id))) items.forEach((item) => next.delete(item.id))
+      else items.forEach((item) => next.add(item.id))
+      return next
+    })
+
+  const downloadOne = async (item) => {
+    try {
+      await downloadRecordPdf('software', item.id, `Software_${item.name || 'Record'}.pdf`)
+    } catch (err) {
+      notify?.(err.message)
+    }
+  }
+
+  const downloadSelected = async () => {
+    const ids = [...selectedIds]
+    if (!ids.length || bulk.busy) return
+    setBulk({ busy: true, label: `Preparing ${ids.length} PDF${ids.length === 1 ? '' : 's'}…` })
+    try {
+      const result = await downloadSelectionZip('software', ids, 'Selected_Software.zip')
+      notify?.(`${result.count || ids.length} PDFs downloaded as ${result.filename}`)
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBulk({ busy: false, label: '' })
+    }
+  }
+
+  const removeSelected = async () => {
+    const ids = [...selectedIds]
+    if (!ids.length || bulk.busy) return
+    const approved = await confirm({
+      title: 'Move to Recycle Bin?',
+      recordName: `${ids.length} selected software record${ids.length === 1 ? '' : 's'}`,
+      description:
+        'The selected licences disappear from SAM listings and renewal alerts. They stay in the Recycle Bin for 72 hours and can be restored together from there.',
+      confirmLabel: `Move ${ids.length} to Recycle Bin`,
+    })
+    if (!approved) return
+    setBulk({ busy: true, label: 'Moving to the Recycle Bin…' })
+    try {
+      const result = await api.post('/software/bulk-delete', { ids })
+      notify?.(`${result.deleted} software record${result.deleted === 1 ? '' : 's'} moved to the Recycle Bin`)
+      setSelectedIds(new Set())
+      load()
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBulk({ busy: false, label: '' })
+    }
+  }
+
   const remove = async (item) => {
-    if (!window.confirm(`Delete the software record “${item.name}”? This cannot be undone.`)) return
+    const approved = await confirm({
+      title: 'Move to Recycle Bin?',
+      recordName: item.name || 'Software record',
+      recordMeta: [item.vendorName, item.licenceType, item.expiryDate ? `Expires ${item.expiryDate}` : '']
+        .filter(Boolean)
+        .join(' · '),
+      description:
+        'This licence disappears from SAM listings and renewal alerts. It stays in the Recycle Bin for 72 hours and can be restored with its original details.',
+    })
+    if (!approved) return
     try {
       await api.delete(`/software/${item.id}`)
-      notify?.('Software record deleted')
+      notify?.('Software record moved to the Recycle Bin')
       load()
     } catch (err) {
       notify?.(err.message)
@@ -312,12 +391,21 @@ export default function Sam({ notify, refreshKey = 0 }) {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th className="w-9">
+                    <input
+                      type="checkbox"
+                      className="row-check"
+                      checked={allPageSelected}
+                      onChange={togglePage}
+                      aria-label="Select every software record on this page"
+                    />
+                  </th>
                   <th>Software Name</th>
                   <th>Software Vendor</th>
                   <th>Software Status</th>
                   <th>Purchase Date</th>
                   <th>Expire Date</th>
-                  {isAdmin ? <th className="text-right">Actions</th> : null}
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -333,6 +421,15 @@ export default function Sam({ notify, refreshKey = 0 }) {
                           : ''
                   return (
                     <tr key={item.id} className={rowClass}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          className="row-check"
+                          checked={selectedIds.has(item.id)}
+                          onChange={() => toggleSelected(item.id)}
+                          aria-label={`Select ${item.name}`}
+                        />
+                      </td>
                       <td className="font-medium">
                         {item.name}
                         {item.source === 'excel' ? <span className="ml-1.5 text-[10px] faint">Excel</span> : null}
@@ -356,14 +453,25 @@ export default function Sam({ notify, refreshKey = 0 }) {
                         </div>
                         <div className="text-[10.5px] faint">{daysLabel(item.daysRemaining)}</div>
                       </td>
-                      {isAdmin ? (
-                        <td>
-                          <div className="flex justify-end gap-1">
-                            <button type="button" className="icon-btn" onClick={() => setEditing(item)} aria-label={`Edit ${item.name}`}><Pencil size={14} /></button>
-                            <button type="button" className="icon-btn" style={{ color: 'var(--red)' }} onClick={() => remove(item)} aria-label={`Delete ${item.name}`}><Trash2 size={14} /></button>
-                          </div>
-                        </td>
-                      ) : null}
+                      <td>
+                        <div className="flex justify-end gap-1">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => downloadOne(item)}
+                            aria-label={`Download PDF for ${item.name}`}
+                            title="Download PDF"
+                          >
+                            <Download size={14} />
+                          </button>
+                          {isAdmin ? (
+                            <>
+                              <button type="button" className="icon-btn" onClick={() => setEditing(item)} aria-label={`Edit ${item.name}`}><Pencil size={14} /></button>
+                              <button type="button" className="icon-btn" style={{ color: 'var(--red)' }} onClick={() => remove(item)} aria-label={`Delete ${item.name}`}><Trash2 size={14} /></button>
+                            </>
+                          ) : null}
+                        </div>
+                      </td>
                     </tr>
                   )
                 })}
@@ -372,6 +480,16 @@ export default function Sam({ notify, refreshKey = 0 }) {
           </div>
         ) : null}
       </Card>
+
+      <BulkBar
+        count={selectedIds.size}
+        busy={bulk.busy}
+        label={bulk.label}
+        canDelete={isAdmin}
+        onDownload={downloadSelected}
+        onDelete={removeSelected}
+        onClear={() => setSelectedIds(new Set())}
+      />
 
       {editing ? (
         <SoftwareForm

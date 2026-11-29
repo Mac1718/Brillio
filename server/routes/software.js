@@ -5,7 +5,9 @@ import { config } from '../config.js'
 import { one, query, tx } from '../db.js'
 import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
-import { LICENCE_TYPES, SOFTWARE_STATUSES, dedupeKeyForSoftware, normalizeSoftware, withExpiry } from '../lib/software.js'
+import { recordDeletion } from '../lib/recycleBin.js'
+import { renderSoftwarePdf, softwareFilename } from '../lib/recordPdf.js'
+import { LICENCE_TYPES, SOFTWARE_STATUSES, normalizeSoftware, withExpiry } from '../lib/software.js'
 import {
   analyseSamSheet,
   buildSamTemplate,
@@ -74,9 +76,9 @@ export async function samStatistics() {
   const horizon = addDays(today, 30)
   const row = await one(
     `SELECT COUNT(*) AS total,
-       COALESCE(SUM(CASE WHEN expiry_date < ? THEN 1 ELSE 0 END), 0) AS expired,
+       COALESCE(SUM(CASE WHEN COALESCE(expiry_date, '') <> '' AND expiry_date < ? THEN 1 ELSE 0 END), 0) AS expired,
        COALESCE(SUM(CASE WHEN expiry_date >= ? AND expiry_date <= ? THEN 1 ELSE 0 END), 0) AS expiring30,
-       COALESCE(SUM(CASE WHEN expiry_date > ? THEN 1 ELSE 0 END), 0) AS active
+       COALESCE(SUM(CASE WHEN COALESCE(expiry_date, '') <> '' AND expiry_date > ? THEN 1 ELSE 0 END), 0) AS active
      FROM software_assets`,
     [today, today, horizon, horizon],
   )
@@ -240,12 +242,6 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
       existingKeys: await existingDedupeKeys(),
     })
 
-    if (analysis.missingColumns.length) {
-      return res.status(422).json({
-        error: `Missing required column${analysis.missingColumns.length === 1 ? '' : 's'}: ${analysis.missingColumns.join(', ')}`,
-      })
-    }
-
     const importable = analysis.rows.filter((row) => row.valid && !row.duplicate)
     if (!importable.length) {
       return res.status(422).json({ error: 'No valid new rows were found in this file' })
@@ -265,9 +261,9 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             crypto.randomUUID(),
-            values.name,
+            values.name || 'Unnamed software',
             values.purchasedDate,
-            values.expiryDate,
+            values.expiryDate || '',
             values.vendorName ? vendors.get(values.vendorName.toLowerCase()) || null : null,
             values.vendorName,
             null,
@@ -276,7 +272,7 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
             null,
             'excel',
             JSON.stringify({ sheet: analysis.sheetName, values: row.raw }),
-            dedupeKeyForSoftware(values),
+            row.dedupeKey,
             userId,
             now,
             now,
@@ -407,15 +403,62 @@ router.patch('/:id', requireAdmin, async (req, res, next) => {
   }
 })
 
-router.delete('/:id', requireAdmin, async (req, res, next) => {
+router.get('/:id/pdf', async (req, res, next) => {
   try {
-    const existing = await one('SELECT id FROM software_assets WHERE id = ?', [req.params.id])
-    if (!existing) throw new HttpError(404, 'Software record not found')
-    await query('DELETE FROM software_assets WHERE id = ?', [existing.id])
-    res.json({ ok: true })
+    const row = await one('SELECT * FROM software_assets WHERE id = ?', [req.params.id])
+    if (!row) throw new HttpError(404, 'Software record not found')
+    const record = shape(row, new Date())
+    const buffer = await renderSoftwarePdf(record)
+    const filename = softwareFilename(record)
+    res.set('Content-Type', 'application/pdf')
+    res.set('Cache-Control', 'private, no-store')
+    res.set('Content-Disposition', `attachment; filename="${filename}"`)
+    res.set('Content-Length', String(buffer.length))
+    res.send(buffer)
   } catch (error) {
     next(error)
   }
 })
 
+router.post('/bulk-delete', requireAdmin, async (req, res, next) => {
+  try {
+    const raw = req.body?.ids
+    if (!Array.isArray(raw)) throw new HttpError(422, 'Select the software records to delete')
+    const ids = [...new Set(raw.filter((value) => typeof value === 'string' && value.trim()).map((value) => value.trim()))]
+    if (!ids.length) throw new HttpError(422, 'Select at least one software record')
+    if (ids.length > 200) throw new HttpError(422, 'Delete at most 200 software records at a time')
+
+    const result = await tx(async (scoped) => {
+      const placeholders = ids.map(() => '?').join(', ')
+      const rows = await scoped.query(`SELECT * FROM software_assets WHERE id IN (${placeholders})`, ids)
+      const recycleIds = []
+      for (const row of rows) {
+        recycleIds.push(await recordDeletion(scoped, 'software', row, req.user))
+        await scoped.query('DELETE FROM software_assets WHERE id = ?', [row.id])
+      }
+      return { deleted: rows.length, recycleIds }
+    })
+
+    res.json({ ok: true, ...result })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.delete('/:id', requireAdmin, async (req, res, next) => {
+  try {
+    const existing = await one('SELECT * FROM software_assets WHERE id = ?', [req.params.id])
+    if (!existing) throw new HttpError(404, 'Software record not found')
+    const recycleId = await tx(async (scoped) => {
+      const id = await recordDeletion(scoped, 'software', existing, req.user)
+      await scoped.query('DELETE FROM software_assets WHERE id = ?', [existing.id])
+      return id
+    })
+    res.json({ ok: true, recycleId })
+  } catch (error) {
+    next(error)
+  }
+})
+
+export { shape as shapeSoftware }
 export default router

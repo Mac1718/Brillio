@@ -1,14 +1,19 @@
+import crypto from 'node:crypto'
 import * as XLSX from 'xlsx'
 import { HttpError } from './http.js'
 import { isoDate, parseAssessmentDate } from './validate.js'
-import { dedupeKeyForSoftware, normalizeSoftware } from './software.js'
+import { normalizeSoftware } from './software.js'
 
-/** The five standard SAM columns, with the header spellings accepted for each. */
+/**
+ * The five standard SAM columns, with the header spellings accepted for each.
+ * None of them is required: an upload may leave any cell (or a whole column)
+ * empty and the row is still imported with the values it does have.
+ */
 export const SAM_COLUMNS = [
   {
     key: 'name',
     label: 'Software Name',
-    required: true,
+    required: false,
     aliases: ['software name', 'software', 'name', 'product name', 'application name', 'software title'],
   },
   {
@@ -26,13 +31,13 @@ export const SAM_COLUMNS = [
   {
     key: 'purchasedDate',
     label: 'Purchase Date',
-    required: true,
+    required: false,
     aliases: ['purchase date', 'purchased date', 'purchase dt', 'purchase', 'procurement date', 'date of purchase'],
   },
   {
     key: 'expiryDate',
     label: 'Expire Date',
-    required: true,
+    required: false,
     aliases: ['expire date', 'expiry date', 'expiration date', 'expires on', 'expire', 'expiry', 'valid till', 'valid until', 'end date'],
   },
 ]
@@ -190,14 +195,22 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
         mapping[column.key] === undefined ? null : row.cells[mapping[column.key]],
       ]),
     )
-    const { record, errors } = normalizeSoftware(input)
+    const { record, errors } = normalizeSoftware(input, { lenient: true })
     const list = Object.values(errors)
     const warn = []
     if (!String(input.softwareStatus ?? '').trim()) warn.push('Software Status was blank; saved as “Active”')
+    if (!record.name) warn.push('Software Name was blank; stored as “Unnamed software”')
+    if (!record.purchasedDate) warn.push('Purchase Date was blank')
+    if (!record.expiryDate) warn.push('Expire Date was blank')
+
+    // A row with no name and no dates still needs a stable key, so its own
+    // cells identify it and re-uploading the same file skips the same row.
+    const key =
+      record.dedupeKey ||
+      crypto.createHash('sha256').update(JSON.stringify(row.cells.map((cell) => rawCell(cell) ?? ''))).digest('hex')
 
     let duplicate = null
     if (!list.length) {
-      const key = record.dedupeKey || dedupeKeyForSoftware(record)
       if (existingKeys.has(key)) duplicate = 'database'
       else if (seenInFile.has(key)) duplicate = 'file'
       if (duplicate) duplicates += 1
@@ -215,6 +228,7 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
         expiryDate: record.expiryDate,
       },
       raw: rawRowFor(structure, row),
+      dedupeKey: key,
       valid: !list.length,
       errors: list,
       warnings: warn,
@@ -261,12 +275,13 @@ export function buildSamTemplate() {
     ['SAM Excel Template'],
     [],
     ['Column', 'Required', 'Format / notes'],
-    ['Software Name', 'Yes', 'Name of the software or application'],
+    ['Software Name', 'No', 'Name of the software or application; blank rows are still imported'],
     ['Software Vendor', 'No', 'Publisher or supplier name'],
     ['Software Status', 'No', 'Free text; Active, Inactive, Suspended or Retired are recognised'],
-    ['Purchase Date', 'Yes', 'DD-MM-YYYY, YYYY-MM-DD or an Excel date cell'],
-    ['Expire Date', 'Yes', 'DD-MM-YYYY, YYYY-MM-DD or an Excel date cell'],
+    ['Purchase Date', 'No', 'DD-MM-YYYY, YYYY-MM-DD or an Excel date cell'],
+    ['Expire Date', 'No', 'DD-MM-YYYY, YYYY-MM-DD or an Excel date cell'],
     [],
+    ['No field is mandatory: leave any cell blank and the row is imported with the values it has.'],
     ['Header matching ignores case and extra spaces. Existing records are never overwritten.'],
   ])
   guide['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 70 }]

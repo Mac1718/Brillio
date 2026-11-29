@@ -10,6 +10,8 @@ import { analyseWorkbook, isAcceptedFileName, summarise, toPreviewPayload } from
 import { HttpError } from '../lib/http.js'
 import { classificationFromPoDate, normalizeAssessment } from '../lib/validate.js'
 import { findAmbiguousVendor, normalizeVendorName, similarityPercent } from '../lib/vendors.js'
+import { recordDeletion } from '../lib/recycleBin.js'
+import { assessmentFilename, renderAssessmentPdf } from '../lib/recordPdf.js'
 
 const router = express.Router()
 router.use(authenticate)
@@ -86,6 +88,7 @@ const BASE_SELECT = `
   FROM assessments a
   LEFT JOIN vendors v ON v.id = a.vendor_id
 `
+export { BASE_SELECT }
 
 const INSERT_COLUMNS = [
   'id', 'asset_id', 'serial', 'name', 'category', 'brand', 'model', 'quantity', 'employee', 'department',
@@ -667,12 +670,61 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
   }
 })
 
+// Individual PDF: the whole stored record, not just the visible row.
+router.get('/:id/pdf', async (req, res, next) => {
+  try {
+    const row = await one(`${BASE_SELECT} WHERE a.id = ?`, [req.params.id])
+    if (!row) return res.status(404).json({ error: 'Assessment not found' })
+    const record = shape(row)
+    const buffer = await renderAssessmentPdf(record)
+    const filename = assessmentFilename(record)
+    res.set('Content-Type', 'application/pdf')
+    res.set('Cache-Control', 'private, no-store')
+    res.set('Content-Disposition', `attachment; filename="${filename}"`)
+    res.set('Content-Length', String(buffer.length))
+    res.send(buffer)
+  } catch (error) {
+    next(error)
+  }
+})
+
+// Bulk removal uses the same recycle bin as a single delete, so every selected
+// record stays recoverable for the full 72 hours.
+router.post('/bulk-delete', requireWrite, async (req, res, next) => {
+  try {
+    const raw = req.body?.ids
+    if (!Array.isArray(raw)) throw new HttpError(422, 'Select the assessments to delete')
+    const ids = [...new Set(raw.filter((value) => typeof value === 'string' && value.trim()).map((value) => value.trim()))]
+    if (!ids.length) throw new HttpError(422, 'Select at least one assessment')
+    if (ids.length > 200) throw new HttpError(422, 'Delete at most 200 assessments at a time')
+
+    const result = await tx(async (scoped) => {
+      const placeholders = ids.map(() => '?').join(', ')
+      const rows = await scoped.query(`SELECT * FROM assessments WHERE id IN (${placeholders})`, ids)
+      const recycleIds = []
+      for (const row of rows) {
+        recycleIds.push(await recordDeletion(scoped, 'assessments', row, req.user))
+        await scoped.query('DELETE FROM assessments WHERE id = ?', [row.id])
+      }
+      return { deleted: rows.length, recycleIds }
+    })
+
+    res.json({ ok: true, ...result })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.delete('/:id', requireWrite, async (req, res, next) => {
   try {
-    const existing = await one('SELECT id FROM assessments WHERE id = ?', [req.params.id])
+    const existing = await one('SELECT * FROM assessments WHERE id = ?', [req.params.id])
     if (!existing) return res.status(404).json({ error: 'Assessment not found' })
-    await query('DELETE FROM assessments WHERE id = ?', [existing.id])
-    res.json({ ok: true })
+    const recycleId = await tx(async (scoped) => {
+      const id = await recordDeletion(scoped, 'assessments', existing, req.user)
+      await scoped.query('DELETE FROM assessments WHERE id = ?', [existing.id])
+      return id
+    })
+    res.json({ ok: true, recycleId })
   } catch (error) {
     next(error)
   }

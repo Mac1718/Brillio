@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, ClipboardList, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ClipboardList, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import BulkBar from '../components/BulkBar'
+import { downloadRecordPdf, downloadSelectionZip } from '../lib/downloads'
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from '../components/ui'
 import { api, toQueryString } from '../lib/api'
+import { useConfirm } from '../components/ConfirmDialog'
 import { useAuth } from '../auth/AuthContext'
 import { assessmentBadgeTone } from '../lib/records'
 import { QUARTERS } from '../lib/quarters'
@@ -348,6 +351,8 @@ export default function Assessments({ notify, refreshKey = 0, onChanged }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [bulk, setBulk] = useState({ busy: false, label: '' })
 
   const loadMeta = useCallback(async () => {
     try {
@@ -387,11 +392,88 @@ export default function Assessments({ notify, refreshKey = 0, onChanged }) {
     setFilters((prev) => ({ ...prev, [key]: event.target.value }))
   }
 
+  const confirm = useConfirm()
+
+  const toggleSelected = (id) =>
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const allPageSelected = items.length > 0 && items.every((record) => selectedIds.has(record.id))
+  const togglePage = () =>
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (items.every((record) => next.has(record.id))) items.forEach((record) => next.delete(record.id))
+      else items.forEach((record) => next.add(record.id))
+      return next
+    })
+
+  const downloadOne = async (record) => {
+    try {
+      const key = record.assetId || record.serial || record.id.slice(0, 8)
+      await downloadRecordPdf('assessments', record.id, `Asset_${key}.pdf`)
+    } catch (err) {
+      notify?.(err.message)
+    }
+  }
+
+  const downloadSelected = async () => {
+    const ids = [...selectedIds]
+    if (!ids.length || bulk.busy) return
+    setBulk({ busy: true, label: `Preparing ${ids.length} PDF${ids.length === 1 ? '' : 's'}…` })
+    try {
+      const result = await downloadSelectionZip('assessments', ids, 'Selected_Assets.zip')
+      notify?.(`${result.count || ids.length} PDFs downloaded as ${result.filename}`)
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBulk({ busy: false, label: '' })
+    }
+  }
+
+  const removeSelected = async () => {
+    const ids = [...selectedIds]
+    if (!ids.length || bulk.busy) return
+    const approved = await confirm({
+      title: 'Move to Recycle Bin?',
+      recordName: `${ids.length} selected assessment record${ids.length === 1 ? '' : 's'}`,
+      description:
+        'The selected records disappear from the register, dashboards and reports. They stay in the Recycle Bin for 72 hours and can be restored together from there.',
+      confirmLabel: `Move ${ids.length} to Recycle Bin`,
+    })
+    if (!approved) return
+    setBulk({ busy: true, label: 'Moving to the Recycle Bin…' })
+    try {
+      const result = await api.post('/assessments/bulk-delete', { ids })
+      notify?.(`${result.deleted} assessment record${result.deleted === 1 ? '' : 's'} moved to the Recycle Bin`)
+      setSelectedIds(new Set())
+      load()
+      if (onChanged) onChanged()
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBulk({ busy: false, label: '' })
+    }
+  }
+
   const remove = async (record) => {
-    if (!window.confirm(`Delete the assessment for ${record.assetId || record.serial || record.projectId || record.memo}?`)) return
+    const label = record.name || record.assetId || record.serial || record.projectName || record.projectId || record.memo
+    const approved = await confirm({
+      title: 'Move to Recycle Bin?',
+      recordName: label || 'Assessment record',
+      recordMeta: [record.assetId ? `Asset ${record.assetId}` : '', record.department, record.vendorName]
+        .filter(Boolean)
+        .join(' · '),
+      description:
+        'This assessment disappears from the register, dashboards and reports. It stays in the Recycle Bin for 72 hours and can be restored with its original details.',
+    })
+    if (!approved) return
     try {
       await api.delete(`/assessments/${record.id}`)
-      notify?.('Assessment deleted')
+      notify?.('Assessment moved to the Recycle Bin')
       load()
       if (onChanged) onChanged()
     } catch (err) {
@@ -470,6 +552,15 @@ export default function Assessments({ notify, refreshKey = 0, onChanged }) {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th className="w-9">
+                    <input
+                      type="checkbox"
+                      className="row-check"
+                      checked={allPageSelected}
+                      onChange={togglePage}
+                      aria-label="Select every record on this page"
+                    />
+                  </th>
                   <th>Asset</th>
                   <th>Vendor</th>
                   <th>PO date</th>
@@ -477,12 +568,21 @@ export default function Assessments({ notify, refreshKey = 0, onChanged }) {
                   <th>Quarter (PO)</th>
                   <th>Status</th>
                   <th>Source</th>
-                  {isAdmin ? <th className="text-right">Actions</th> : null}
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((record) => (
                   <tr key={record.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        className="row-check"
+                        checked={selectedIds.has(record.id)}
+                        onChange={() => toggleSelected(record.id)}
+                        aria-label={`Select ${record.assetId || record.projectId || record.name || record.memo || record.id}`}
+                      />
+                    </td>
                     <td>
                       <div className="font-medium">{record.assetId || record.serial || record.projectId || record.memo || '—'}</div>
                       <div className="max-w-[260px] truncate text-[11.5px] faint">
@@ -500,14 +600,25 @@ export default function Assessments({ notify, refreshKey = 0, onChanged }) {
                     <td><Badge tone="neutral">{record.assessmentQuarter || '—'}</Badge></td>
                     <td><Badge tone={assessmentBadgeTone(record.assessmentStatus)}>{record.assessmentStatus}</Badge></td>
                     <td className="text-[11.5px] faint">{record.source === 'excel' ? 'Excel' : 'Manual'}</td>
-                    {isAdmin ? (
-                      <td>
-                        <div className="flex justify-end gap-1">
-                          <button type="button" className="icon-btn" onClick={() => setEditing(record)} aria-label="Edit assessment"><Pencil size={14} /></button>
-                          <button type="button" className="icon-btn" style={{ color: 'var(--red)' }} onClick={() => remove(record)} aria-label="Delete assessment"><Trash2 size={14} /></button>
-                        </div>
-                      </td>
-                    ) : null}
+                    <td>
+                      <div className="flex justify-end gap-1">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => downloadOne(record)}
+                          aria-label={`Download PDF for ${record.assetId || record.name || 'this assessment'}`}
+                          title="Download PDF"
+                        >
+                          <Download size={14} />
+                        </button>
+                        {isAdmin ? (
+                          <>
+                            <button type="button" className="icon-btn" onClick={() => setEditing(record)} aria-label="Edit assessment"><Pencil size={14} /></button>
+                            <button type="button" className="icon-btn" style={{ color: 'var(--red)' }} onClick={() => remove(record)} aria-label="Delete assessment"><Trash2 size={14} /></button>
+                          </>
+                        ) : null}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -529,6 +640,16 @@ export default function Assessments({ notify, refreshKey = 0, onChanged }) {
           </div>
         </div>
       </Card>
+
+      <BulkBar
+        count={selectedIds.size}
+        busy={bulk.busy}
+        label={bulk.label}
+        canDelete={isAdmin}
+        onDownload={downloadSelected}
+        onDelete={removeSelected}
+        onClear={() => setSelectedIds(new Set())}
+      />
 
       {editing ? (
         <AssessmentForm

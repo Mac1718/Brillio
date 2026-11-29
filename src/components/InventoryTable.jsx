@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Search, SlidersHorizontal, X } from 'lucide-react'
 import { Badge } from './ui'
 import { formatCurrency, formatDate } from '../lib/format'
+import { downloadRecordPdf } from '../lib/downloads'
 import { warrantyState } from '../lib/normalize'
 import { downloadAssets } from '../lib/exporter'
 import { hasField, unitsOf } from '../lib/analytics'
@@ -205,6 +206,7 @@ export default function InventoryTable({
                   </span>
                 </th>
               ))}
+              <th className="text-right">PDF</th>
             </tr>
           </thead>
           <tbody>
@@ -250,12 +252,30 @@ export default function InventoryTable({
                       <span className="faint">—</span>
                     )}
                   </td>
+                  <td className="text-right">
+                    {asset.id ? (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Download PDF"
+                        aria-label={`Download PDF for ${asset.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          downloadRecordPdf('assessments', asset.id, `Asset_${asset.assetId || 'record'}.pdf`).catch((err) =>
+                            notify?.(err.message),
+                          )
+                        }}
+                      >
+                        <Download size={14} />
+                      </button>
+                    ) : null}
+                  </td>
                 </tr>
               )
             })}
             {!pageRows.length ? (
               <tr>
-                <td colSpan={COLUMNS.length + (showQuantity ? 1 : 0)} className="py-10 text-center">
+                <td colSpan={COLUMNS.length + (showQuantity ? 1 : 0) + 1} className="py-10 text-center">
                   <p className="text-[13px] font-medium">No assets match these filters</p>
                   <button type="button" className="btn btn-sm mt-3" onClick={clearFilters}>
                     Reset filters

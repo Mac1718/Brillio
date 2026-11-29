@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CheckCircle2 } from 'lucide-react'
 import Sidebar from './components/Sidebar'
+import { ConfirmProvider } from './components/ConfirmDialog'
+import RecycleBin from './pages/RecycleBin'
 import Topbar from './components/Topbar'
 import AssetDrawer from './components/AssetDrawer'
 import Overview from './pages/Overview'
@@ -38,6 +41,7 @@ const TITLES = {
   sam: 'SAM – Software Asset Management',
   upload: 'Excel Upload',
   users: 'Create Users',
+  recycle: 'Recycle Bin',
   settings: 'Settings',
 }
 
@@ -101,7 +105,7 @@ export default function App() {
 
   // Leaving an admin-only page (for example after a role change) clears it.
   useEffect(() => {
-    if (!isAdmin && ['users', 'upload'].includes(page)) setPage('overview')
+    if (!isAdmin && ['users', 'upload', 'recycle'].includes(page)) setPage('overview')
   }, [isAdmin, page])
 
   const assets = useMemo(() => records.map((record, index) => recordToAsset(record, index)), [records])
@@ -163,6 +167,7 @@ export default function App() {
     if (page === 'vendors') return <Vendors notify={notify} />
     if (page === 'sam') return <Sam notify={notify} refreshKey={refreshToken} />
     if (page === 'users' && isAdmin) return <Users notify={notify} />
+    if (page === 'recycle' && isAdmin) return <RecycleBin notify={notify} refreshKey={refreshToken} onChanged={refresh} />
     if (page === 'upload' && isAdmin) return <UploadPage notify={notify} onImported={refresh} />
     if (page === 'settings') {
       return (
@@ -197,6 +202,7 @@ export default function App() {
   }
 
   return (
+    <ConfirmProvider>
     <div className="app-shell">
       <Sidebar
         page={page}
@@ -233,7 +239,13 @@ export default function App() {
       </div>
 
       {selected ? <AssetDrawer asset={selected} settings={settings} onClose={() => setSelected(null)} /> : null}
-      {toast ? <div className="toast">{toast}</div> : null}
+      {toast ? (
+        <div className="toast" role="status" aria-live="polite">
+          <CheckCircle2 size={15} strokeWidth={2.1} />
+          <span>{toast}</span>
+        </div>
+      ) : null}
     </div>
+    </ConfirmProvider>
   )
 }
