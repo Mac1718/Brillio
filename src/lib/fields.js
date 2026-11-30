@@ -146,7 +146,17 @@ export const ASSET_FIELDS = [
     key: 'supplier',
     label: 'Vendor Name',
     type: 'text',
-    synonyms: ['vendor name', 'vendor', 'supplier', 'purchased from', 'dealer', 'vendor company'],
+    synonyms: [
+      'vendor name / role',
+      'vendor name and role',
+      'vendor name/role',
+      'vendor name',
+      'vendor',
+      'supplier',
+      'purchased from',
+      'dealer',
+      'vendor company',
+    ],
   },
   {
     key: 'lastMaintenance',
@@ -176,7 +186,25 @@ export const ASSET_FIELDS = [
     key: 'costType',
     label: 'Cost Type',
     type: 'text',
-    synonyms: ['cost type', 'cost category', 'cost classification', 'cost nature'],
+    synonyms: [
+      'cost type',
+      'cost category',
+      'cost classification',
+      'cost nature',
+      'capex opex',
+      'capex or opex',
+      'capex opex type',
+      'expense type',
+      'expenditure type',
+      'expense category',
+      'expenditure category',
+      'expense nature',
+      'expenditure nature',
+      'nature of expense',
+      'nature of expenditure',
+      'capital or operating',
+      'capital operating',
+    ],
   },
   {
     key: 'projectId',
@@ -216,6 +244,24 @@ export const ASSET_FIELDS = [
     label: 'Remarks',
     type: 'text',
     synonyms: ['remarks', 'remark', 'comments', 'comment'],
+  },
+  {
+    key: 'employeeGl',
+    label: 'Employee ID/GL',
+    type: 'text',
+    synonyms: [
+      'employee id gl',
+      'employee id/gl',
+      'employee id / gl',
+      'employee id',
+      'employee gl',
+      'employee/gl',
+      'emp id',
+      'employee code',
+      'gl code',
+      'gl number',
+      'gl',
+    ],
   },
   {
     key: 'costQ1',
@@ -291,7 +337,14 @@ export const ASSET_FIELDS = [
   },
 ]
 
-/** The 21 standard assessment columns, in the order the business defines them. */
+/**
+ * The finalized standard logical columns, in the approved order.
+ *
+ * Q1–Q4 are year-wise groups, not four fixed fields: each financial year and
+ * value type (actual/forecast) present in the data becomes its own four
+ * columns, and FY Forecast is likewise stored once per year. Those columns are
+ * therefore described by the period model rather than by a single field key.
+ */
 export const STANDARD_ASSESSMENT_KEYS = [
   'department',
   'costType',
@@ -302,10 +355,7 @@ export const STANDARD_ASSESSMENT_KEYS = [
   'bau',
   'supplier',
   'remarks',
-  'costQ1',
-  'costQ2',
-  'costQ3',
-  'costQ4',
+  'employeeGl',
   'totalBudgetFy',
   'spendFy',
   'savings',
@@ -315,6 +365,35 @@ export const STANDARD_ASSESSMENT_KEYS = [
   'pr',
   'prDate',
 ]
+
+/** The 23 approved logical columns (Q1–Q4 and FY Forecast are year-wise). */
+export const STANDARD_LOGICAL_LABELS = [
+  'Department',
+  'Cost Type',
+  'Project ID',
+  'Project Name',
+  'Category',
+  'Memo Header/Description',
+  'BAU',
+  'Vendor Name / Role',
+  'Remarks',
+  'Employee ID/GL',
+  'Q1 – Year-wise',
+  'Q2 – Year-wise',
+  'Q3 – Year-wise',
+  'Q4 – Year-wise',
+  'Total Budget FY',
+  'Spend FY',
+  'Savings',
+  'Excess',
+  'PO #',
+  'PO Date',
+  'PR #',
+  'PR Date',
+  'FY Forecast',
+]
+
+export const STANDARD_COLUMN_COUNT = STANDARD_LOGICAL_LABELS.length
 
 export const standardFieldLabel = (key) => ASSET_FIELDS.find((field) => field.key === key)?.label || key
 

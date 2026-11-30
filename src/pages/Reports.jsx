@@ -34,7 +34,7 @@ export default function Reports({ assets, dataset, settings, tickets, notify, na
           title="No dataset to report on"
           description="Upload an Excel asset register first. Reports are generated from the active dataset only."
           action={
-            <button type="button" className="btn btn-primary" onClick={() => navigate('upload')}>
+            <button type="button" className="btn btn-primary" onClick={() => navigate('excel')}>
               <UploadCloud size={14} /> Upload Excel
             </button>
           }

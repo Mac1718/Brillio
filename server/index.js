@@ -20,6 +20,10 @@ import softwareRoutes from './routes/software.js'
 import adminRoutes from './routes/admin.js'
 import recycleBinRoutes from './routes/recycleBin.js'
 import exportRoutes from './routes/exports.js'
+import excelRoutes from './routes/excel.js'
+import financialRoutes from './routes/financial.js'
+import customFieldRoutes from './routes/customFields.js'
+import auditRoutes from './routes/audit.js'
 import { cleanupExpired } from './lib/recycleBin.js'
 
 const app = express()
@@ -80,6 +84,10 @@ app.use('/api/software', softwareRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/recycle-bin', recycleBinRoutes)
 app.use('/api/exports', exportRoutes)
+app.use('/api/excel', excelRoutes)
+app.use('/api/financial', financialRoutes)
+app.use('/api/custom-fields', customFieldRoutes)
+app.use('/api/audit', auditRoutes)
 
 app.use('/api', (req, res) => {
   res.status(404).json({ error: `No API route for ${req.method} ${req.originalUrl}` })

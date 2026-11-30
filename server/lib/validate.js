@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { legacyQuarterValues, normalisePeriods, periodSignature } from '../../src/lib/periods.js'
 
 export const ASSESSMENT_STATUSES = ['Pending', 'In Progress', 'Completed', 'Cancelled']
 export const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4']
@@ -216,10 +217,37 @@ function dateField(value, label, errors) {
 }
 
 /**
+ * Year-wise quarterly values for one record.
+ *
+ * Explicit year columns ("Q1'26 A") are authoritative. The four historical
+ * Cost Q1–Q4 columns are kept as the record-year actual quarters: a plain
+ * "Cost - Q1" heading has no year of its own, so it belongs to the record's
+ * reporting year and never overwrites a year that was stated explicitly.
+ * A caller that already computed the final periods (a merge from a reimport or
+ * an inline edit) passes them in and no legacy fallback is applied.
+ */
+function assessmentPeriods(input, { year, issue, override }) {
+  if (override !== undefined) return normalisePeriods(override, { defaultYear: year, issue })
+  const explicit = Array.isArray(input.periods) ? input.periods : []
+  const periods = normalisePeriods(explicit, { defaultYear: year, issue })
+  const covered = new Set(periods.map((period) => `${period.year}|${period.quarter}|${period.valueType}`))
+  const legacy = [
+    ['Q1', input.costQ1], ['Q2', input.costQ2], ['Q3', input.costQ3], ['Q4', input.costQ4],
+  ]
+  for (const [quarter, raw] of legacy) {
+    if (raw == null || String(raw).trim() === '') continue
+    if (year == null) continue
+    if (covered.has(`${year}|${quarter}|actual`)) continue
+    periods.push(...normalisePeriods([{ kind: 'quarter', quarter, year, valueType: 'actual', amount: raw }], { issue }))
+  }
+  return periods
+}
+
+/**
  * Normalises one assessment from either Excel or manual entry. Both paths call
  * this function, so validation and date/quarter rules cannot drift apart.
  */
-export function normalizeAssessment(input, { source = 'manual' } = {}) {
+export function normalizeAssessment(input, { source = 'manual', periods: periodsOverride } = {}) {
   const errors = []
   const warnings = []
   // An Excel upload never rejects a row for a blank cell: a missing identity,
@@ -306,13 +334,14 @@ export function normalizeAssessment(input, { source = 'manual' } = {}) {
     assessmentStatus,
     notes: cleanText(input.notes, 2000),
 
-    // ---- standard 21-column assessment structure ----
+    // ---- finalized standard assessment columns ----
     costType: cleanText(input.costType, 120),
     projectId,
     projectName: cleanText(input.projectName, 200),
     memo,
     bau: cleanText(input.bau, 60),
     remarks: cleanText(input.remarks, 2000),
+    employeeGl: cleanText(input.employeeGl, 120),
     costQ1: numberField(input.costQ1, 'Cost Q1', fieldErrors),
     costQ2: numberField(input.costQ2, 'Cost Q2', fieldErrors),
     costQ3: numberField(input.costQ3, 'Cost Q3', fieldErrors),
@@ -330,6 +359,16 @@ export function normalizeAssessment(input, { source = 'manual' } = {}) {
     source,
     issues: [...errors, ...warnings],
   }
+
+  // Year-wise quarters and FY forecasts, then the legacy Cost Q1–Q4 mirror of
+  // the record-year actuals so every older read path stays correct.
+  record.periods = assessmentPeriods(input, {
+    year: record.assessmentYear,
+    issue: (message) => fieldErrors.push(message),
+    override: periodsOverride,
+  })
+  Object.assign(record, legacyQuarterValues(record.periods, record.assessmentYear))
+  record.periodSignature = periodSignature(record.periods)
 
   record.dedupeKey =
     record.assetId || record.serial || record.projectId || record.memo

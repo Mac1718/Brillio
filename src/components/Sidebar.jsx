@@ -3,7 +3,9 @@ import {
   Building2,
   ClipboardList,
   Cpu,
+  FileSpreadsheet,
   FileText,
+  History,
   LayoutDashboard,
   LogOut,
   Package,
@@ -11,7 +13,8 @@ import {
   ShieldCheck,
   Table,
   Trash2,
-  UploadCloud,
+  TrendingDown,
+  TrendingUp,
   UserPlus,
   Wallet,
   X,
@@ -19,32 +22,43 @@ import {
 
 const NAV_GROUPS = [
   {
-    label: 'Workspace',
-    items: [
-      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-      { id: 'assessments', label: 'Assessment Records', icon: ClipboardList },
-      { id: 'analytics', label: 'Quarterly Analytics', icon: BarChart3 },
-      { id: 'inventory', label: 'Asset Inventory', icon: Table },
-      { id: 'hardware', label: 'Hardware Components', icon: Cpu },
-    ],
+    label: 'Overview',
+    items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }],
   },
   {
-    label: 'Analysis',
+    label: 'Financial Management',
     items: [
-      { id: 'departments', label: 'Department Analytics', icon: Building2 },
-      { id: 'warranty', label: 'Warranty & Maintenance', icon: ShieldCheck },
+      { id: 'analytics', label: 'Quarterly & Yearly Analytics', icon: BarChart3, long: true },
+      { id: 'capex', label: 'CAPEX Management', icon: TrendingUp },
+      { id: 'opex', label: 'OPEX Management', icon: TrendingDown },
       { id: 'costs', label: 'Cost & Purchases', icon: Wallet },
       { id: 'reports', label: 'Reports', icon: FileText },
     ],
   },
   {
-    label: 'Manage',
+    label: 'Asset Management',
     items: [
-      { id: 'vendors', label: 'Vendors', icon: Building2 },
+      { id: 'inventory', label: 'Asset Inventory', icon: Table },
+      { id: 'hardware', label: 'Hardware Components', icon: Cpu },
+      { id: 'warranty', label: 'Warranty & Maintenance', icon: ShieldCheck },
       { id: 'sam', label: 'SAM – Software Asset Management', icon: Package, long: true },
-      { id: 'upload', label: 'Excel Upload', icon: UploadCloud, admin: true },
-      { id: 'users', label: 'Create Users', icon: UserPlus, admin: true },
+    ],
+  },
+  {
+    label: 'Vendor Management',
+    items: [
+      { id: 'vendors', label: 'Vendor Directory', icon: Building2 },
+      { id: 'departments', label: 'Department Analytics', icon: Building2 },
+    ],
+  },
+  {
+    label: 'Data Management',
+    items: [
+      { id: 'excel', label: 'Excel Center', icon: FileSpreadsheet },
+      { id: 'assessments', label: 'Assessment Records', icon: ClipboardList },
       { id: 'recycle', label: 'Recycle Bin', icon: Trash2, admin: true },
+      { id: 'audit', label: 'Audit Logs', icon: History, admin: true },
+      { id: 'users', label: 'Create Users', icon: UserPlus, admin: true },
       { id: 'settings', label: 'Settings', icon: Settings },
     ],
   },

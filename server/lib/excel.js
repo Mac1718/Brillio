@@ -11,6 +11,8 @@ import {
   mappedFieldCount,
   normalizeHeader,
 } from '../../src/lib/fields.js'
+import { parsePeriodHeader } from '../../src/lib/periods.js'
+import { classifyCostType } from './costType.js'
 import { HttpError } from './http.js'
 import { normalizeAssessment } from './validate.js'
 
@@ -116,6 +118,61 @@ function coerceMapping(mapping, headers, overrides = {}) {
 
 const valueAt = (cells, mapping, key) => (mapping[key] == null ? '' : cells[mapping[key]])
 
+/**
+ * Finds a CAPEX/OPEX column by its values when no header matched a Cost Type
+ * synonym. Only columns whose filled cells read as CAPEX or OPEX qualify, so a
+ * device classification column (Hardware / Software) is never treated as cost
+ * type, and nothing is guessed for rows that do not say CAPEX or OPEX.
+ */
+function sniffCostTypeColumn(headers, rows, mapping) {
+  if (mapping.costType != null) return null
+  const usedColumns = new Set(Object.values(mapping))
+  const sample = rows.slice(0, 200)
+  let best = null
+  for (let index = 0; index < headers.length; index += 1) {
+    if (usedColumns.has(index)) continue
+    let filled = 0
+    let classified = 0
+    for (const row of sample) {
+      const value = String(row.cells[index] ?? '').trim()
+      if (!value) continue
+      filled += 1
+      if (classifyCostType(value) !== 'UNCLASSIFIED') classified += 1
+    }
+    if (!filled || classified / filled < 0.9) continue
+    if (!best || classified > best.classified) best = { index, classified, filled }
+  }
+  return best
+}
+
+/**
+ * Reads year-wise quarter and FY forecast headers out of the worksheet.
+ * "Q1'26 A" → Q1 of 2026, actual. "Q3'27 F" → Q3 of 2027, forecast. The same
+ * period appearing in two columns is returned as a duplicate so the import can
+ * be reviewed instead of one column silently overwriting the other.
+ */
+function detectPeriodColumns(headers) {
+  const columns = []
+  headers.forEach((header, index) => {
+    const parsed = parsePeriodHeader(header)
+    if (!parsed) return
+    columns.push({ index, ...parsed, label: String(header).trim() })
+  })
+  const groups = new Map()
+  columns.forEach((column) => {
+    const key = `${column.kind}|${column.year ?? ''}|${column.quarter || ''}|${column.valueType}`
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(column)
+  })
+  const duplicates = [...groups.values()]
+    .filter((group) => group.length > 1)
+    .map((group) => ({
+      label: `${group[0].quarter || 'FY'} ${group[0].year ?? 'current year'} ${group[0].valueType}`,
+      columns: group.map((column) => column.label),
+    }))
+  return { columns, duplicates }
+}
+
 function inputFromCells(cells, mapping, extras = {}) {
   return {
     assetId: valueAt(cells, mapping, 'assetId'),
@@ -160,6 +217,7 @@ function inputFromCells(cells, mapping, extras = {}) {
     poDate: valueAt(cells, mapping, 'poDate'),
     pr: valueAt(cells, mapping, 'pr'),
     prDate: valueAt(cells, mapping, 'prDate'),
+    employeeGl: valueAt(cells, mapping, 'employeeGl'),
   }
 }
 
@@ -170,12 +228,15 @@ function inputFromCells(cells, mapping, extras = {}) {
  * the same thing are therefore genuine duplicates and worth flagging.
  */
 function detectDuplicateHeaders(headers) {
+  // cleanHeaders() suffixes a repeated label with " (2)" so React keys and
+  // column lookups stay unique; the base label is what makes it a duplicate.
+  const baseHeader = (header) => String(header ?? '').replace(/\s*\(\d+\)\s*$/, '')
   const byNormalized = new Map()
   headers.forEach((header, index) => {
-    const normalized = normalizeHeader(header)
+    const normalized = normalizeHeader(baseHeader(header))
     if (!normalized) return
     if (!byNormalized.has(normalized)) byNormalized.set(normalized, [])
-    byNormalized.get(normalized).push({ index, header: String(header).trim() })
+    byNormalized.get(normalized).push({ index, header: String(baseHeader(header)).trim() })
   })
   const exact = [...byNormalized.entries()]
     .filter(([, columns]) => columns.length > 1)
@@ -206,6 +267,21 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
   const sheets = parseWorkbook(buffer, fileName)
   const { sheetName, structure } = findAssetSheet(sheets)
   const { mapping, applied } = coerceMapping(structure.mapping, structure.headers, overrides)
+  // When the register has no recognisable Cost Type heading, a column of
+  // CAPEX/OPEX values still identifies itself. Only an explicit user unmapping
+  // suppresses this, so the CAPEX and OPEX modules see the same rows that were
+  // imported at Assessment Records.
+  const sniffedCostType = applied.includes('costType')
+    ? null
+    : sniffCostTypeColumn(structure.headers, structure.rows, mapping)
+  if (sniffedCostType) mapping.costType = sniffedCostType.index
+
+  // Year-wise quarterly columns. A plain "Cost - Q1" heading carries no year,
+  // so it keeps using the legacy record-year mapping; only a header that states
+  // its own year ("Q1'26 A") becomes an explicit period column.
+  const detected = detectPeriodColumns(structure.headers)
+  const mappedColumns = new Set(Object.values(mapping))
+  const periodColumns = detected.columns.filter((column) => !(column.year == null && mappedColumns.has(column.index)))
   const extras = detectExtras(sheets, sheetName)
 
   if (structure.rows.length > MAX_SHEET_ROWS) {
@@ -221,18 +297,30 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
     total: STANDARD_ASSESSMENT_KEYS.length,
     matched: STANDARD_ASSESSMENT_KEYS.filter((key) => mapping[key] != null).map((key) => ({ key, label: fieldLabel(key) })),
     missing: STANDARD_ASSESSMENT_KEYS.filter((key) => mapping[key] == null).map((key) => ({ key, label: fieldLabel(key) })),
+    periodColumns: periodColumns.map((column) => column.label),
+    hasFyForecast: periodColumns.some((column) => column.kind === 'fy'),
   }
   standard.matchedCount = standard.matched.length
   standard.isStandardTemplate = standard.matchedCount >= 5
+  standard.duplicatePeriods = detected.duplicates
 
   const usedColumns = new Set(Object.values(mapping))
   const duplicateColumnNames = new Set(duplicates.exact.flatMap((entry) => entry.columns))
-  const unrecognised = structure.headers.filter((header, index) => {
-    if (String(header).trim() === '') return false
-    if (usedColumns.has(index)) return false
-    if (duplicateColumnNames.has(String(header).trim())) return false
-    return true
-  })
+  const periodIndexes = new Set(periodColumns.map((column) => column.index))
+  const ignoredHeader = /^(total|year|quarter|last updated)$/
+  // Every column that is not part of the standard structure is preserved as a
+  // custom column on import instead of being discarded.
+  const extraColumns = structure.headers
+    .map((label, index) => ({ label: String(label ?? '').trim(), index }))
+    .filter(({ label, index }) => {
+      if (!label) return false
+      if (usedColumns.has(index)) return false
+      if (periodIndexes.has(index)) return false
+      if (duplicateColumnNames.has(label)) return false
+      if (ignoredHeader.test(normalizeHeader(label))) return false
+      return true
+    })
+  const unrecognised = extraColumns.map((entry) => entry.label)
 
   const rows = []
   const seenKeys = new Set()
@@ -243,6 +331,17 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
   structure.rows.forEach((row) => {
     const cells = row.cells
     const input = inputFromCells(cells, mapping)
+    if (periodColumns.length) {
+      input.periods = periodColumns
+        .filter((column) => String(cells[column.index] ?? '').trim() !== '')
+        .map((column) => ({
+          kind: column.kind,
+          quarter: column.quarter,
+          year: column.year,
+          valueType: column.valueType,
+          amount: cells[column.index],
+        }))
+    }
     const result = normalizeAssessment(input, { source: 'excel' })
     // A row with no identity column still needs a stable key, so it is
     // identified by its own cells: re-uploading the same sheet skips it.
@@ -278,16 +377,27 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
     })
   })
 
+  const costSplit = rows.reduce((acc, row) => {
+    const bucket = classifyCostType(row.record.costType)
+    acc[bucket] += 1
+    return acc
+  }, { CAPEX: 0, OPEX: 0, UNCLASSIFIED: 0 })
+
   return {
     fileName,
     sheetName,
     sheetNames: sheets.map((sheet) => sheet.name),
     headers: structure.headers,
     mapping,
+    costTypeColumn: mapping.costType != null ? String(structure.headers[mapping.costType] ?? '') : null,
+    costTypeAutoDetected: Boolean(sniffedCostType),
+    costSplit,
     overridesApplied: applied,
     missingMandatory,
     standard,
-    duplicates,
+    duplicates: { ...duplicates, periods: detected.duplicates },
+    periodColumns,
+    extraColumns,
     unrecognised,
     extras,
     rows,
@@ -339,6 +449,7 @@ export function toPreviewPayload(analysis, existingKeys, { limit = 200 } = {}) {
       price: row.record.price,
       quantity: row.record.quantity,
       costType: row.record.costType,
+      costBucket: classifyCostType(row.record.costType),
       projectId: row.record.projectId,
       projectName: row.record.projectName,
       memo: row.record.memo,
@@ -356,6 +467,12 @@ export function toPreviewPayload(analysis, existingKeys, { limit = 200 } = {}) {
       poDate: row.record.poDate,
       pr: row.record.pr,
       prDate: row.record.prDate,
+      employeeGl: row.record.employeeGl,
+      costQ1: row.record.costQ1,
+      costQ2: row.record.costQ2,
+      costQ3: row.record.costQ3,
+      costQ4: row.record.costQ4,
+      periods: row.record.periods,
     },
   }))
 
@@ -368,8 +485,19 @@ export function toPreviewPayload(analysis, existingKeys, { limit = 200 } = {}) {
     mappedFields: Object.keys(analysis.mapping).filter((key) => analysis.mapping[key] != null),
     missingMandatory: analysis.missingMandatory,
     poDateColumn: analysis.mapping.poDate ?? null,
+    costTypeColumn: analysis.costTypeColumn ?? null,
+    costTypeAutoDetected: Boolean(analysis.costTypeAutoDetected),
+    costSplit: analysis.costSplit || { CAPEX: 0, OPEX: 0, UNCLASSIFIED: 0 },
     standard: analysis.standard,
     duplicates: analysis.duplicates,
+    periodColumns: (analysis.periodColumns || []).map((column) => ({
+      label: column.label,
+      kind: column.kind,
+      year: column.year,
+      quarter: column.quarter,
+      valueType: column.valueType,
+    })),
+    extraColumns: (analysis.extraColumns || []).map((column) => column.label),
     unrecognised: analysis.unrecognised,
     supportingSheets: {
       tickets: analysis.extras.tickets?.sheetName || null,

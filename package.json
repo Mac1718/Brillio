@@ -12,7 +12,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "build:world-map": "node scripts/build-world-map.mjs",
-    "test:api": "node --test qa/api.test.mjs"
+    "test:api": "node --test qa/api.test.mjs",
+    "test:enhancements": "node --test qa/enhancements.test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

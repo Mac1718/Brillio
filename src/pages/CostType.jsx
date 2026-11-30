@@ -1,0 +1,404 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { AlertTriangle, Download, Pencil, PiggyBank, Scale, Trash2, TrendingUp, Wallet } from 'lucide-react'
+import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader, SectionTitle } from '../components/ui'
+import RecordForm from '../components/RecordForm'
+import { useConfirm } from '../components/ConfirmDialog'
+import { api, toQueryString } from '../lib/api'
+import { downloadBlob } from '../lib/downloads'
+import { formatCurrency } from '../lib/format'
+import { useAuth } from '../auth/AuthContext'
+
+const chartTooltip = {
+  contentStyle: { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 11.5, color: 'var(--text)' },
+  labelStyle: { color: 'var(--text-2)', fontSize: 11 },
+}
+
+const PAGE_SIZE = 200
+
+const textCell = (value) =>
+  value == null || value === '' ? (
+    <span className="faint">—</span>
+  ) : (
+    <span className="block max-w-[180px] truncate" title={String(value)}>{value}</span>
+  )
+
+const typeTone = (type) => (type === 'CAPEX' ? 'blue' : type === 'OPEX' ? 'violet' : 'amber')
+
+/**
+ * CAPEX / OPEX Management.
+ *
+ * Read-only views over the assessment records imported at Assessment Records.
+ * Every figure below is a direct sum of an Excel column on those rows:
+ * Total Budget FY, Spend FY, Savings, Excess, Cost Q1–Q4, Department and
+ * Project. A card or chart whose column has no values in the selected year is
+ * not rendered at all, and a blank cell is never treated as a zero amount.
+ */
+export default function CostType({ type, notify, settings, refreshKey = 0, onChanged, navigate }) {
+  const { isAdmin } = useAuth()
+  const confirm = useConfirm()
+  const currency = settings?.currency || 'INR'
+  const isCapex = type === 'CAPEX'
+  const label = isCapex ? 'CAPEX' : 'OPEX'
+
+  const [year, setYear] = useState('')
+  const [summary, setSummary] = useState(null)
+  const [records, setRecords] = useState([])
+  const [columns, setColumns] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [form, setForm] = useState({ open: false, mode: 'edit', record: null })
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [data, list, fields] = await Promise.all([
+        api.get(`/financial/summary${toQueryString({ type, year })}`),
+        api.get(`/assessments${toQueryString({ costType: type, year, pageSize: PAGE_SIZE })}`),
+        api.get('/custom-fields?module=assessments'),
+      ])
+      setSummary(data)
+      setRecords(list.items)
+      setColumns(fields.items || [])
+      if (!year && data.filters?.year) setYear(String(data.filters.year))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [type, year])
+
+  useEffect(() => { load() }, [load, refreshKey])
+
+  const totals = summary?.summary
+  const coverage = summary?.coverage || {}
+  const periodLabel = year ? `FY ${year}` : 'All years'
+
+  // Actual and forecast quarters are charted as separate series; they are
+  // never added together into one expenditure figure.
+  const quarterly = useMemo(
+    () => (summary?.quarterlyCost || []).map((row) => ({ name: row.name, Actual: row.cost, Forecast: row.forecast })),
+    [summary],
+  )
+  const quarterColumns = useMemo(
+    () => (summary?.periodColumns || []).filter((column) => column.kind === 'quarter'),
+    [summary],
+  )
+  const forecastColumns = useMemo(
+    () => (summary?.periodColumns || []).filter((column) => column.kind === 'fy'),
+    [summary],
+  )
+  const hasForecast = (summary?.quarterlyCost || []).some((row) => row.forecast != null)
+  const byDepartment = useMemo(
+    () => (summary?.byDepartment || []).filter((row) => row.spendRecords > 0).slice(0, 8),
+    [summary],
+  )
+  const byProject = useMemo(
+    () => (summary?.byProject || []).filter((row) => row.spendRecords > 0).slice(0, 8),
+    [summary],
+  )
+
+  const cards = useMemo(() => {
+    if (!totals) return []
+    const list = [
+      { key: 'budget', label: `${label} budget`, value: totals.budget, tone: 'brand', icon: Wallet, basis: 'Total Budget FY' },
+      { key: 'spend', label: `${label} spend`, value: totals.spend, tone: 'blue', icon: TrendingUp, basis: 'Spend FY' },
+      { key: 'savings', label: `${label} savings`, value: totals.savings, tone: 'green', icon: PiggyBank, basis: 'Savings' },
+      { key: 'excess', label: `${label} excess`, value: totals.excess, tone: 'amber', icon: Scale, basis: 'Excess' },
+    ]
+    return list.filter((card) => (coverage[card.key] || 0) > 0)
+  }, [totals, coverage, label])
+
+  const hasQuarterly = (coverage.cost || 0) > 0
+  const hasDepartment = byDepartment.length > 0
+  const hasProject = byProject.length > 0
+
+  const exportExcel = async () => {
+    setBusy(true)
+    try {
+      const result = await downloadBlob(
+        `/excel/export${toQueryString({ scope: 'filtered', costType: type, year })}`,
+        { fallback: `brillo-${label}.xlsx` },
+      )
+      notify?.(`${label} workbook downloaded (${result.count} records)`)
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (record) => {
+    const ok = await confirm({
+      title: 'Delete this record?',
+      recordName: record.assetId || record.name || record.projectName || 'this record',
+      description: 'The record moves to the Recycle Bin for 72 hours. CAPEX and OPEX figures update immediately.',
+      confirmLabel: 'Delete record',
+      tone: 'danger',
+    })
+    if (!ok) return
+    try {
+      await api.delete(`/assessments/${record.id}`)
+      notify?.('Moved to Recycle Bin')
+      load()
+      onChanged?.()
+    } catch (err) {
+      notify?.(err.message)
+    }
+  }
+
+  return (
+    <div className="fade-in">
+      <PageHeader
+        title={`${label} Management`}
+        description={`${isCapex ? 'Capital' : 'Operating'} expenditure, segregated from the files imported at Assessment Records. Every figure is a sum of an Excel column on those records; nothing is uploaded or estimated here.`}
+        actions={
+          <>
+            <button type="button" className="btn" onClick={exportExcel} disabled={busy}><Download size={14} /> Excel</button>
+            {isAdmin ? <button type="button" className="btn btn-primary" onClick={() => setForm({ open: true, mode: 'create', record: null })}>Add {label} record</button> : null}
+          </>
+        }
+      />
+
+      <Card className="mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3">
+          <div className="flex items-center gap-2 text-[12px] muted">
+            <span>Financial year</span>
+            <select className="input input-auto" value={year} onChange={(event) => setYear(event.target.value)} disabled={!summary?.availableYears?.length}>
+              {(summary?.availableYears || []).map((value) => <option key={value} value={value}>{value}</option>)}
+              {!summary?.availableYears?.length ? <option value="">No years yet</option> : null}
+            </select>
+            <span className="faint">from PO Date</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge tone={isCapex ? 'blue' : 'violet'}>{label}</Badge>
+            <span className="text-[11.5px] faint">
+              {loading ? 'Loading…' : `${totals?.records || 0} record${totals?.records === 1 ? '' : 's'} in ${periodLabel}`}
+            </span>
+          </div>
+        </div>
+      </Card>
+
+      {error ? <div className="card p-4 text-[12.5px]" style={{ color: 'var(--red)' }}>{error}</div> : null}
+
+      {!error && (summary?.unclassifiedCostType || 0) > 0 ? (
+        <div className="mb-4 flex items-start gap-2 rounded-[10px] px-3 py-2.5 text-[12px]" style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}>
+          <AlertTriangle size={14} className="mt-0.5 flex-none" />
+          <div>
+            <span className="font-semibold">{summary.unclassifiedCostType} record{summary.unclassifiedCostType === 1 ? '' : 's'} in this period have no valid Cost Type.</span>{' '}
+            They are excluded from CAPEX and OPEX rather than being assigned a category. Set Cost Type to CAPEX or OPEX in Financial Records.
+          </div>
+        </div>
+      ) : null}
+
+      {!error && !loading && !totals?.records ? (
+        <Card>
+          <EmptyState
+            icon={Wallet}
+            title={`No ${label} records in ${periodLabel}`}
+            description={`This view only shows records imported at Assessment Records whose Cost Type reads ${label}. Import a register there, or set Cost Type to ${label} on existing records. Nothing is estimated or generated.`}
+            action={
+              navigate ? (
+                <>
+                  <button type="button" className="btn btn-primary" onClick={() => navigate('excel')}>Import from Excel</button>
+                  <button type="button" className="btn" onClick={() => navigate('assessments')}>Open Assessment Records</button>
+                </>
+              ) : null
+            }
+          />
+        </Card>
+      ) : null}
+
+      {totals?.records ? (
+        <>
+          {cards.length ? (
+            <div className={`grid gap-3 sm:grid-cols-2 ${cards.length >= 4 ? 'xl:grid-cols-4' : cards.length === 3 ? 'xl:grid-cols-3' : ''}`}>
+              {cards.map((card) => (
+                <KpiCard
+                  key={card.key}
+                  label={card.label}
+                  value={formatCurrency(card.value, currency, true)}
+                  tone={card.tone}
+                  icon={card.icon}
+                  foot={`Sum of ${card.basis} · ${coverage[card.key]} record${coverage[card.key] === 1 ? '' : 's'}`}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {hasQuarterly || hasDepartment || hasProject ? (
+            <div className={`mt-4 grid gap-4 ${hasQuarterly && (hasDepartment || hasProject) ? 'xl:grid-cols-2' : ''}`}>
+              {hasQuarterly ? (
+                <Card>
+                  <CardHeader title={`Quarterly ${label} expenditure`} subtitle={`Year-wise quarters as recorded in the register · ${periodLabel}`} />
+                  <div className="h-[260px] p-3">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={quarterly} barGap={3}>
+                        <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
+                        <YAxis tick={{ fontSize: 11, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} tickFormatter={(value) => formatCurrency(value, currency, true)} />
+                        <Tooltip {...chartTooltip} formatter={(value) => formatCurrency(value, currency)} />
+                        <Bar dataKey="Actual" name="Actual" fill={isCapex ? 'var(--chart-1)' : 'var(--chart-4)'} radius={[4, 4, 0, 0]} />
+                        {hasForecast ? <Bar dataKey="Forecast" name="Forecast" fill="var(--chart-3)" radius={[4, 4, 0, 0]} /> : null}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+              ) : null}
+
+              {hasDepartment ? (
+                <Card>
+                  <CardHeader title={`Department-wise ${label} expenditure`} subtitle={`Spend FY by Department · ${periodLabel}`} />
+                  <div className="h-[260px] p-3">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={byDepartment} layout="vertical" margin={{ left: 8, right: 16 }}>
+                        <CartesianGrid stroke="var(--chart-grid)" horizontal={false} />
+                        <XAxis type="number" tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} tickFormatter={(value) => formatCurrency(value, currency, true)} />
+                        <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
+                        <Tooltip {...chartTooltip} formatter={(value) => formatCurrency(value, currency)} />
+                        <Bar dataKey="spend" name="Spend FY" radius={[0, 4, 4, 0]}>
+                          {byDepartment.map((row, index) => <Cell key={row.name} fill={`var(--chart-${(index % 6) + 1})`} />)}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+              ) : null}
+
+              {hasProject ? (
+                <Card className={hasQuarterly && hasDepartment ? 'xl:col-span-2' : ''}>
+                  <CardHeader title={`Project-wise ${label} expenditure`} subtitle={`Spend FY by Project Name / Project ID · ${periodLabel}`} />
+                  <div className="h-[260px] p-3">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={byProject} layout="vertical" margin={{ left: 8, right: 16 }}>
+                        <CartesianGrid stroke="var(--chart-grid)" horizontal={false} />
+                        <XAxis type="number" tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} tickFormatter={(value) => formatCurrency(value, currency, true)} />
+                        <YAxis type="category" dataKey="name" width={160} tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
+                        <Tooltip {...chartTooltip} formatter={(value) => formatCurrency(value, currency)} />
+                        <Bar dataKey="spend" name="Spend FY" fill={isCapex ? 'var(--chart-3)' : 'var(--chart-5)'} radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+              ) : null}
+            </div>
+          ) : null}
+
+          <SectionTitle hint={`${records.length} record${records.length === 1 ? '' : 's'} shown${records.length >= PAGE_SIZE ? ` (first ${PAGE_SIZE})` : ''}`}>
+            {label} transactions · {periodLabel}
+          </SectionTitle>
+
+          <Card>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Record</th>
+                    <th>Department</th>
+                    <th>Cost Type</th>
+                    <th>Project ID</th>
+                    <th>Project Name</th>
+                    <th>Category</th>
+                    <th>Memo</th>
+                    <th>BAU</th>
+                    <th>Vendor Name</th>
+                    <th>Remarks</th>
+                    <th>Employee ID/GL</th>
+                    {quarterColumns.map((column) => (
+                      <th key={column.key} className="whitespace-nowrap text-right" title={column.longLabel}>{column.label}</th>
+                    ))}
+                    <th className="text-right">Total Budget FY</th>
+                    <th className="text-right">Spend FY</th>
+                    <th className="text-right">Savings</th>
+                    <th className="text-right">Excess</th>
+                    <th>PO</th>
+                    <th>PO Date</th>
+                    <th>PR</th>
+                    <th>PR Date</th>
+                    {forecastColumns.map((column) => (
+                      <th key={column.key} className="whitespace-nowrap text-right" title={column.longLabel}>{column.label}</th>
+                    ))}
+                    {columns.map((column) => <th key={column.id}>{column.label}</th>)}
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {records.map((record) => (
+                    <tr key={record.id}>
+                      <td className="max-w-[200px]">
+                        <div className="truncate text-[12.5px] font-medium">{record.assetId || record.serial || record.projectName || record.memo || '—'}</div>
+                        <div className="truncate text-[11px] faint">{record.name || ''}</div>
+                      </td>
+                      <td>{textCell(record.department)}</td>
+                      <td><Badge tone={typeTone(record.costTypeNormalized)}>{record.costTypeNormalized}</Badge></td>
+                      <td>{textCell(record.projectId)}</td>
+                      <td>{textCell(record.projectName)}</td>
+                      <td>{textCell(record.category)}</td>
+                      <td>{textCell(record.memo)}</td>
+                      <td>{textCell(record.bau)}</td>
+                      <td>{textCell(record.vendorName)}</td>
+                      <td>{textCell(record.remarks)}</td>
+                      <td>{textCell(record.employeeGl)}</td>
+                      {quarterColumns.map((column) => {
+                        const amount = (record.periods || []).find(
+                          (period) => period.kind === 'quarter'
+                            && period.year === column.year
+                            && period.quarter === column.quarter
+                            && period.valueType === column.valueType,
+                        )?.amount
+                        return (
+                          <td key={column.key} className="mono whitespace-nowrap text-right text-[11.5px]">
+                            {amount == null ? <span className="faint">—</span> : formatCurrency(amount, currency)}
+                          </td>
+                        )
+                      })}
+                      {['totalBudgetFy', 'spendFy', 'savings', 'excess'].map((key) => (
+                        <td key={key} className="mono whitespace-nowrap text-right text-[11.5px]">{formatCurrency(record[key], currency)}</td>
+                      ))}
+                      <td>{textCell(record.po)}</td>
+                      <td className="mono whitespace-nowrap text-[11.5px]">{record.poDate || <span className="faint">—</span>}</td>
+                      <td>{textCell(record.pr)}</td>
+                      <td className="mono whitespace-nowrap text-[11.5px]">{record.prDate || <span className="faint">—</span>}</td>
+                      {forecastColumns.map((column) => {
+                        const amount = (record.periods || []).find(
+                          (period) => period.kind === 'fy' && period.year === column.year,
+                        )?.amount
+                        return (
+                          <td key={column.key} className="mono whitespace-nowrap text-right text-[11.5px]">
+                            {amount == null ? <span className="faint">—</span> : formatCurrency(amount, currency)}
+                          </td>
+                        )
+                      })}
+                      {columns.map((column) => (
+                        <td key={column.id}>{textCell(record.custom?.[column.key])}</td>
+                      ))}
+                      <td>
+                        <div className="flex items-center justify-end gap-1">
+                          <button type="button" className="icon-btn" title="Edit record" onClick={() => setForm({ open: true, mode: 'edit', record })}><Pencil size={13} /></button>
+                          {isAdmin ? <button type="button" className="icon-btn icon-btn-danger" title="Delete record" onClick={() => remove(record)}><Trash2 size={13} /></button> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {!records.length ? <tr><td colSpan={22 + quarterColumns.length + forecastColumns.length + columns.length + 1} className="py-6 text-center text-[12px] faint">No transactions in this period</td></tr> : null}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      ) : null}
+
+      <RecordForm
+        open={form.open}
+        mode={form.mode}
+        record={form.record}
+        columns={columns}
+        notify={notify}
+        onClose={() => setForm({ open: false, mode: 'edit', record: null })}
+        onSaved={() => { load(); onChanged?.() }}
+      />
+    </div>
+  )
+}

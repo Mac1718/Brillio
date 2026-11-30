@@ -15,7 +15,7 @@ import {
   YAxis,
 } from 'recharts'
 import { AlertTriangle, CalendarRange, CheckCircle2, ClipboardList, Clock, MapPin, PiggyBank, Scale, TrendingUp, Wallet } from 'lucide-react'
-import { Card, CardHeader, EmptyState, KpiCard, PageHeader, SectionTitle } from '../components/ui'
+import { Card, CardHeader, EmptyState, KpiCard, PageHeader, SectionTitle, Segmented } from '../components/ui'
 import { api, toQueryString } from '../lib/api'
 import { formatCurrency } from '../lib/format'
 import { QUARTERS, QUARTER_RANGES } from '../lib/quarters'
@@ -120,6 +120,14 @@ export default function Analytics({ refreshKey = 0, settings }) {
       />
 
       <Card className="mb-4">
+        {/* Whole Year / Q1–Q4: the period filter everything below is calculated from. */}
+        <div className="border-b p-3" style={{ borderColor: 'var(--border)' }}>
+          <Segmented
+            options={[{ value: '', label: 'Whole Year' }, ...QUARTERS.map((quarter) => ({ value: quarter, label: quarter }))]}
+            value={filters.quarter}
+            onChange={(value) => setFilters((prev) => ({ ...prev, quarter: value }))}
+          />
+        </div>
         <div className="filter-bar">
           <select className="input input-auto" value={filters.year} onChange={update('year')}>
             <option value="">All years</option>

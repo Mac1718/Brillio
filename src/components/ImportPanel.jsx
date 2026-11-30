@@ -255,12 +255,33 @@ export default function ImportPanel({ onImported, notify }) {
                   ))}
                 </select>
               </label>
+              <label className="field" style={{ minWidth: 260 }}>
+                <span className="field-label">Cost Type column — splits CAPEX / OPEX</span>
+                <select className="input" value={overrides.costType ?? preview.mapping?.costType ?? ''} onChange={chooseColumn('costType')}>
+                  <option value="">Not mapped</option>
+                  {preview.headers.map((header, index) => (
+                    <option key={`${header}-${index}`} value={index}>{header}</option>
+                  ))}
+                </select>
+              </label>
               <div className="flex flex-wrap gap-1.5 pb-1">
-                {preview.mappedFields.slice(0, 14).map((field) => (
+                {preview.mappedFields.slice(0, 12).map((field) => (
                   <Badge key={field} tone="neutral">{field}</Badge>
                 ))}
-                {preview.mappedFields.length > 14 ? <Badge tone="neutral">+{preview.mappedFields.length - 14}</Badge> : null}
+                {preview.mappedFields.length > 12 ? <Badge tone="neutral">+{preview.mappedFields.length - 12}</Badge> : null}
               </div>
+            </div>
+
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[10px] px-3 py-2.5 text-[11.5px]" style={{ background: 'var(--panel-2)', color: 'var(--text-2)' }}>
+              <span className="font-semibold">CAPEX / OPEX split</span>
+              <Badge tone="blue">CAPEX · {preview.costSplit?.CAPEX ?? 0}</Badge>
+              <Badge tone="violet">OPEX · {preview.costSplit?.OPEX ?? 0}</Badge>
+              <Badge tone="amber">Unclassified · {preview.costSplit?.UNCLASSIFIED ?? 0}</Badge>
+              <span className="faint">
+                {preview.costTypeColumn
+                  ? `Read from “${preview.costTypeColumn}”${preview.costTypeAutoDetected ? ' (detected from its values)' : ''}.`
+                  : 'No cost type column mapped, so every row will be flagged as unclassified.'}
+              </span>
             </div>
 
             <div className="table-scroll" style={{ maxHeight: 420 }}>
@@ -270,6 +291,7 @@ export default function ImportPanel({ onImported, notify }) {
                     <th>Row</th>
                     <th>Asset / project</th>
                     <th>PO date</th>
+                    <th>Cost type</th>
                     <th>Year (PO)</th>
                     <th>Quarter (PO)</th>
                     <th>Status</th>
@@ -287,6 +309,11 @@ export default function ImportPanel({ onImported, notify }) {
                         </div>
                       </td>
                       <td className="mono">{row.record.poDate || '—'}</td>
+                      <td>
+                        {row.record.costBucket === 'CAPEX' || row.record.costBucket === 'OPEX'
+                          ? <Badge tone={row.record.costBucket === 'CAPEX' ? 'blue' : 'violet'}>{row.record.costBucket}</Badge>
+                          : <span className="text-[11px] faint">{row.record.costType || 'Unclassified'}</span>}
+                      </td>
                       <td className="mono">{row.record.assessmentYear ?? '—'}</td>
                       <td>{row.record.assessmentQuarter || '—'}</td>
                       <td>{row.record.assessmentStatus || '—'}</td>

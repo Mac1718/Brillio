@@ -1,4 +1,10 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import * as XLSX from 'xlsx'
 import { exec, one, query } from './db.js'
+import { config } from './config.js'
+import { detectSheetStructure } from '../src/lib/excel.js'
 import { normalizeVendorName } from './lib/vendors.js'
 import { dedupeKeyFor } from './lib/validate.js'
 
@@ -337,6 +343,162 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS recycle_bin_module ON recycle_bin (module, deleted_at);
       CREATE INDEX IF NOT EXISTS recycle_bin_record ON recycle_bin (module, record_id);
     `,
+  },
+  {
+    // Custom columns are metadata plus typed values, never physical columns, so
+    // a user-defined field can never reach the SQL parser or a migration. The
+    // audit log records every field-level change with who made it and when.
+    id: '012_custom_fields_audit',
+    sql: `
+      CREATE TABLE IF NOT EXISTS custom_columns (
+        id TEXT PRIMARY KEY,
+        module TEXT NOT NULL DEFAULT 'assessments',
+        key TEXT NOT NULL,
+        label TEXT NOT NULL,
+        type TEXT NOT NULL,
+        required INTEGER NOT NULL DEFAULT 0,
+        options TEXT,
+        default_value TEXT,
+        position INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS custom_columns_key_unique ON custom_columns (module, key);
+      CREATE INDEX IF NOT EXISTS custom_columns_module ON custom_columns (module, position);
+
+      CREATE TABLE IF NOT EXISTS custom_values (
+        id TEXT PRIMARY KEY,
+        column_id TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        value TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS custom_values_unique ON custom_values (column_id, record_id);
+      CREATE INDEX IF NOT EXISTS custom_values_record ON custom_values (record_id);
+
+      CREATE TABLE IF NOT EXISTS audit_log (
+        id TEXT PRIMARY KEY,
+        module TEXT NOT NULL,
+        record_id TEXT,
+        action TEXT NOT NULL,
+        label TEXT,
+        user_id TEXT,
+        user_name TEXT,
+        changes TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS audit_log_created ON audit_log (created_at);
+      CREATE INDEX IF NOT EXISTS audit_log_record ON audit_log (module, record_id);
+      CREATE INDEX IF NOT EXISTS audit_log_action ON audit_log (action);
+    `,
+  },
+  {
+    // Year-wise quarterly periods.
+    //
+    // Q1–Q4 are no longer four fields that overwrite one another: a value is
+    // stored once per (record, financial year, quarter, actual/forecast), so
+    // FY'26 and FY'27 quarters coexist. FY forecasts use the same table with
+    // kind='fy'. The historical cost_q1..q4 columns are left untouched; the
+    // existing values are copied into the new table as the record-year actual
+    // quarters, so no financial data is lost or reinterpreted.
+    id: '013_year_wise_periods',
+    async run() {
+      const addColumn = async (statement) => {
+        try {
+          await exec(statement)
+        } catch (error) {
+          if (!/duplicate column|already exists/i.test(String(error.message))) throw error
+        }
+      }
+      await exec(`
+        CREATE TABLE IF NOT EXISTS assessment_periods (
+          id TEXT PRIMARY KEY,
+          record_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          year INTEGER NOT NULL,
+          quarter TEXT NOT NULL DEFAULT '',
+          value_type TEXT NOT NULL,
+          amount REAL,
+          source TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS assessment_periods_unique
+          ON assessment_periods (record_id, kind, year, quarter, value_type);
+        CREATE INDEX IF NOT EXISTS assessment_periods_period
+          ON assessment_periods (kind, year, quarter, value_type);
+      `)
+      await addColumn('ALTER TABLE assessments ADD COLUMN employee_gl TEXT')
+
+      const rows = await query(
+        `SELECT id, assessment_year, cost_q1, cost_q2, cost_q3, cost_q4 FROM assessments
+         WHERE cost_q1 IS NOT NULL OR cost_q2 IS NOT NULL OR cost_q3 IS NOT NULL OR cost_q4 IS NOT NULL`,
+      )
+      const now = new Date().toISOString()
+      for (const row of rows) {
+        const year = Number(row.assessment_year)
+        if (!Number.isInteger(year) || year < 1900 || year > 2999) continue
+        for (const [index, quarter] of ['Q1', 'Q2', 'Q3', 'Q4'].entries()) {
+          const amount = row[`cost_q${index + 1}`]
+          if (amount == null || Number.isNaN(Number(amount))) continue
+          await query(
+            `INSERT INTO assessment_periods (id, record_id, kind, year, quarter, value_type, amount, source, created_at, updated_at)
+             VALUES (?, ?, 'quarter', ?, ?, 'actual', ?, 'migration', ?, ?)
+             ON CONFLICT (record_id, kind, year, quarter, value_type) DO NOTHING`,
+            [crypto.randomUUID(), row.id, year, quarter, Number(amount), now, now],
+          )
+        }
+      }
+    },
+  },
+  {
+    // The original worksheet is part of the record.
+    //
+    // Each assessment keeps the exact header row it was imported under
+    // (source_headers) next to its raw cells (raw_row), so Asset Inventory can
+    // show every sheet column with its own name and order — including columns
+    // outside the standard schema. Historic imports are backfilled from the
+    // workbook still stored in the uploads folder; if a file is gone those rows
+    // fall back to the standard column list rather than losing data.
+    id: '014_source_headers',
+    async run() {
+      const addColumn = async (table, column, type) => {
+        try {
+          await exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        } catch (error) {
+          if (!/duplicate column|already exists/i.test(String(error.message))) throw error
+        }
+      }
+      await addColumn('assessments', 'source_headers', 'TEXT')
+      await addColumn('imports', 'headers', 'TEXT')
+
+      const imports = await query('SELECT id, stored_path, sheet_name FROM imports')
+      for (const row of imports) {
+        if (!row.stored_path) continue
+        try {
+          const file = path.join(config.uploadDir, row.stored_path)
+          if (!fs.existsSync(file)) continue
+          const workbook = XLSX.read(fs.readFileSync(file), { type: 'buffer', cellDates: true })
+          const sheetName =
+            row.sheet_name && workbook.SheetNames.includes(row.sheet_name) ? row.sheet_name : workbook.SheetNames[0]
+          if (!sheetName) continue
+          const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true, defval: '', blankrows: false })
+          const structure = detectSheetStructure(matrix)
+          if (!structure?.headers?.length) continue
+          const headers = JSON.stringify(structure.headers)
+          await query('UPDATE imports SET headers = ? WHERE id = ? AND headers IS NULL', [headers, row.id])
+          await query('UPDATE assessments SET source_headers = ? WHERE import_id = ? AND source_headers IS NULL', [
+            headers,
+            row.id,
+          ])
+        } catch {
+          // A missing or unreadable historic file is not fatal: those records
+          // simply show the standard columns instead of their sheet columns.
+        }
+      }
+    },
   },
 ]
 

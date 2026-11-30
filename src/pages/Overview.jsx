@@ -42,7 +42,7 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
             <button type="button" className="btn" onClick={() => navigate('reports')}>
               <FileSpreadsheet size={14} /> Reports
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => navigate('upload')}>
+            <button type="button" className="btn btn-primary" onClick={() => navigate('excel')}>
               <UploadCloud size={14} /> Replace data
             </button>
           </>
@@ -234,7 +234,7 @@ function Onboarding({ navigate, settings }) {
             <div className="mt-6 flex flex-wrap gap-2">
               {isAdmin ? (
                 <>
-                  <button type="button" className="btn btn-accent" onClick={() => navigate('upload')}>
+                  <button type="button" className="btn btn-accent" onClick={() => navigate('excel')}>
                     <UploadCloud size={15} /> Upload Excel file
                   </button>
                   <button type="button" className="btn" onClick={downloadTemplate}>

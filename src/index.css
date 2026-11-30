@@ -1058,6 +1058,73 @@ textarea {
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; }
 .filter-bar .input-group { flex: 1 1 250px; }
 
+/* Excel Center — Export panel.
+   The panel is inset by the same 20px as the card header, so the eyebrow
+   labels, selects, buttons and note share one left edge. Controls are laid out
+   with auto-fit grids (equal widths, equal 36px height) that reflow to two or
+   one column instead of overflowing, and no button or label wraps. */
+.export-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 20px 20px;
+}
+.export-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.export-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.export-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.export-field .input {
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  padding: 0 28px 0 11px;
+  text-overflow: ellipsis;
+}
+.export-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.export-actions .btn {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  justify-content: center;
+  overflow: hidden;
+}
+@media (max-width: 520px) {
+  .export-controls,
+  .export-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  .export-controls,
+  .export-actions { grid-template-columns: minmax(0, 1fr); }
+}
+.export-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
 .table-scroll { overflow: auto; }
 .table-footer {
   display: flex;
@@ -3463,4 +3530,81 @@ textarea {
 @media (max-width: 900px) {
   .globe-locations { width: 168px; bottom: 26px; }
   .globe-locations-list { max-height: 132px; }
+}
+
+/* Inline cell editing in the register and the year-wise cost tables. */
+.inline-cell {
+  min-height: 20px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 4px;
+  cursor: text;
+  outline: none;
+}
+.inline-cell:hover,
+.inline-cell:focus-visible {
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+}
+.inline-cell.text-right {
+  text-align: right;
+}
+.input.inline-edit {
+  width: 100%;
+  min-width: 84px;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 11.5px;
+}
+
+/* Asset Inventory → View Records: the full, sheet-ordered table. */
+.source-table-wrap {
+  overflow: auto;
+  max-height: 68vh;
+  overscroll-behavior: contain;
+}
+.source-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  min-width: 100%;
+}
+.source-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  vertical-align: bottom;
+}
+.source-table th.source-index,
+.source-table td.source-index {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 52px;
+  min-width: 52px;
+  background: var(--panel);
+}
+.source-table thead th.source-index { z-index: 4; }
+.source-table .source-heading {
+  display: inline-block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.source-table td {
+  max-width: 260px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source-table .source-value {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

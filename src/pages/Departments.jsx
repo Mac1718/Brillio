@@ -25,7 +25,7 @@ export default function Departments({ assets, dataset, settings, navigate }) {
           title="No department column was found"
           description="This workbook does not contain a recognisable Department column, so departmental analytics cannot be generated."
           action={
-            <button type="button" className="btn btn-primary" onClick={() => navigate('upload')}>
+            <button type="button" className="btn btn-primary" onClick={() => navigate('excel')}>
               Map columns
             </button>
           }

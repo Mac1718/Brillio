@@ -12,6 +12,12 @@ import { classificationFromPoDate, normalizeAssessment } from '../lib/validate.j
 import { findAmbiguousVendor, normalizeVendorName, similarityPercent } from '../lib/vendors.js'
 import { recordDeletion } from '../lib/recycleBin.js'
 import { assessmentFilename, renderAssessmentPdf } from '../lib/recordPdf.js'
+import { classifyCostType } from '../lib/costType.js'
+import { customValuesForRecords, customValuesForRecord, saveCustomValues, listCustomColumns, createCustomColumn } from '../lib/customFields.js'
+import { diffRecords, writeAudit, AUDIT_LABELS } from '../lib/audit.js'
+import { buildPeriodColumns, normalisePeriods, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
+import { allPeriodColumns, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
+import { ASSET_FIELDS, fieldLabel, normalizeHeader, STANDARD_ASSESSMENT_KEYS } from '../../src/lib/fields.js'
 
 const router = express.Router()
 router.use(authenticate)
@@ -58,11 +64,13 @@ const shape = (row) => {
   notes: row.notes,
   // standard 21-column structure
   costType: row.cost_type,
+  costTypeNormalized: classifyCostType(row.cost_type),
   projectId: row.project_id,
   projectName: row.project_name,
   memo: row.memo,
   bau: row.bau,
   remarks: row.remarks,
+  employeeGl: row.employee_gl,
   costQ1: row.cost_q1,
   costQ2: row.cost_q2,
   costQ3: row.cost_q3,
@@ -95,15 +103,15 @@ const INSERT_COLUMNS = [
   'location', 'asset_status', 'purchase_date', 'price', 'current_value', 'warranty_start', 'warranty_end',
   'storage', 'storage_type', 'ram', 'processor', 'os', 'vendor_id', 'vendor_name',
   'assessment_year', 'assessment_quarter', 'assessment_status', 'notes',
-  'cost_type', 'project_id', 'project_name', 'memo', 'bau', 'remarks',
+  'cost_type', 'project_id', 'project_name', 'memo', 'bau', 'remarks', 'employee_gl',
   'cost_q1', 'cost_q2', 'cost_q3', 'cost_q4', 'total_budget_fy', 'spend_fy', 'savings', 'excess',
   'po', 'po_date', 'pr', 'pr_date',
-  'source', 'import_id', 'raw_row', 'dedupe_key', 'created_by', 'created_at', 'updated_at',
+  'source', 'import_id', 'raw_row', 'source_headers', 'dedupe_key', 'created_by', 'created_at', 'updated_at',
 ]
 
 const INSERT_SQL = `INSERT INTO assessments (${INSERT_COLUMNS.join(', ')}) VALUES (${INSERT_COLUMNS.map(() => '?').join(', ')})`
 
-function insertValues({ id, record, vendorId, source, importId, rawRow, dedupeKey, userId, now }) {
+function insertValues({ id, record, vendorId, source, importId, rawRow, sourceHeaders, dedupeKey, userId, now }) {
   return [
     id,
     record.assetId, record.serial, record.name, record.category, record.brand, record.model, record.quantity,
@@ -111,10 +119,10 @@ function insertValues({ id, record, vendorId, source, importId, rawRow, dedupeKe
     record.currentValue, record.warrantyStart, record.warrantyEnd, record.storage, record.storageType, record.ram,
     record.processor, record.os, vendorId, record.vendorName,
     record.assessmentYear, record.assessmentQuarter, record.assessmentStatus, record.notes,
-    record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks,
+    record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks, record.employeeGl,
     record.costQ1, record.costQ2, record.costQ3, record.costQ4, record.totalBudgetFy, record.spendFy,
     record.savings, record.excess, record.po, record.poDate, record.pr, record.prDate,
-    source, importId, rawRow, dedupeKey, userId, now, now,
+    source, importId, rawRow, sourceHeaders, dedupeKey, userId, now, now,
   ]
 }
 
@@ -125,7 +133,7 @@ const UPDATE_SQL = `
     warranty_start = ?, warranty_end = ?, storage = ?, storage_type = ?, ram = ?, processor = ?, os = ?,
     vendor_id = ?, vendor_name = ?, assessment_year = ?, assessment_quarter = ?,
     assessment_status = ?, notes = ?, cost_type = ?, project_id = ?, project_name = ?, memo = ?, bau = ?,
-    remarks = ?, cost_q1 = ?, cost_q2 = ?, cost_q3 = ?, cost_q4 = ?, total_budget_fy = ?, spend_fy = ?,
+    remarks = ?, employee_gl = ?, cost_q1 = ?, cost_q2 = ?, cost_q3 = ?, cost_q4 = ?, total_budget_fy = ?, spend_fy = ?,
     savings = ?, excess = ?, po = ?, po_date = ?, pr = ?, pr_date = ?, dedupe_key = ?, updated_at = ?
   WHERE id = ?
 `
@@ -136,7 +144,7 @@ const updateValues = (record, vendorId, dedupeKey, now, id) => [
   record.currentValue, record.warrantyStart, record.warrantyEnd, record.storage, record.storageType, record.ram,
   record.processor, record.os, vendorId, record.vendorName,
   record.assessmentYear, record.assessmentQuarter, record.assessmentStatus, record.notes,
-  record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks,
+  record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks, record.employeeGl,
   record.costQ1, record.costQ2, record.costQ3, record.costQ4, record.totalBudgetFy, record.spendFy,
   record.savings, record.excess, record.po, record.poDate, record.pr, record.prDate,
   dedupeKey, now, id,
@@ -148,10 +156,10 @@ function buildFilters(query_) {
   const search = String(query_.search || '').trim()
   if (search) {
     clauses.push(
-      '(LOWER(a.asset_id) LIKE ? OR LOWER(a.serial) LIKE ? OR LOWER(a.name) LIKE ? OR LOWER(a.employee) LIKE ? OR LOWER(a.vendor_name) LIKE ? OR LOWER(a.department) LIKE ? OR LOWER(a.project_id) LIKE ? OR LOWER(a.project_name) LIKE ? OR LOWER(a.memo) LIKE ?)',
+      '(LOWER(a.asset_id) LIKE ? OR LOWER(a.serial) LIKE ? OR LOWER(a.name) LIKE ? OR LOWER(a.employee) LIKE ? OR LOWER(a.vendor_name) LIKE ? OR LOWER(a.department) LIKE ? OR LOWER(a.project_id) LIKE ? OR LOWER(a.project_name) LIKE ? OR LOWER(a.memo) LIKE ? OR LOWER(a.employee_gl) LIKE ? OR LOWER(a.po) LIKE ? OR LOWER(a.pr) LIKE ?)',
     )
     const like = `%${search.toLowerCase()}%`
-    params.push(like, like, like, like, like, like, like, like, like)
+    params.push(like, like, like, like, like, like, like, like, like, like, like, like)
   }
   // Reporting periods are derived from the stored PO Date, the single source
   // of truth, so filters cannot disagree with the dashboards.
@@ -183,6 +191,19 @@ function buildFilters(query_) {
     clauses.push('a.source = ?')
     params.push(String(query_.source))
   }
+  // Cost Type is normalised (case, spaces and separators) before it is
+  // compared, so "capex", "CapEx" and "CAP EX" are the same bucket.
+  if (query_.costType) {
+    const wanted = classifyCostType(query_.costType)
+    const normalized = "UPPER(REPLACE(REPLACE(COALESCE(a.cost_type, ''), ' ', ''), '_', ''))"
+    if (wanted === 'CAPEX') {
+      clauses.push(`${normalized} IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE')`)
+    } else if (wanted === 'OPEX') {
+      clauses.push(`${normalized} IN ('OPEX', 'OPERATING', 'OPERATIONAL', 'REVENUE')`)
+    } else {
+      clauses.push(`${normalized} NOT IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE', 'OPEX', 'OPERATING', 'OPERATIONAL', 'REVENUE')`)
+    }
+  }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params }
 }
 
@@ -202,7 +223,7 @@ router.get('/years', async (req, res, next) => {
 
 router.get('/filters', async (req, res, next) => {
   try {
-    const [vendors, cities, statuses, years, departments, projects, categories, costTypes] = await Promise.all([
+    const [vendors, cities, statuses, years, departments, projects, categories, costTypes, periodRows] = await Promise.all([
       query('SELECT id, name FROM vendors ORDER BY name ASC'),
       query('SELECT DISTINCT city FROM vendors WHERE city IS NOT NULL ORDER BY city ASC'),
       query('SELECT DISTINCT assessment_status AS status FROM assessments'),
@@ -216,6 +237,7 @@ router.get('/filters', async (req, res, next) => {
       query("SELECT DISTINCT project_id, project_name FROM assessments WHERE project_id IS NOT NULL AND project_id <> '' ORDER BY project_id ASC"),
       query("SELECT DISTINCT category FROM assessments WHERE category IS NOT NULL AND category <> '' ORDER BY category ASC"),
       query("SELECT DISTINCT cost_type FROM assessments WHERE cost_type IS NOT NULL AND cost_type <> '' ORDER BY cost_type ASC"),
+      allPeriodColumns(),
     ])
     res.json({
       vendors: vendors.map((row) => ({ id: row.id, name: row.name })),
@@ -226,6 +248,10 @@ router.get('/filters', async (req, res, next) => {
       projects: projects.map((row) => ({ id: row.project_id, name: row.project_name })),
       categories: categories.map((row) => row.category),
       costTypes: costTypes.map((row) => row.cost_type),
+      // Year-wise columns are derived from stored periods, so the register shows
+      // every financial year that exists rather than a hardcoded list.
+      periodColumns: buildPeriodColumns(periodRows).columns,
+      periodYears: buildPeriodColumns(periodRows).years,
     })
   } catch (error) {
     next(error)
@@ -247,8 +273,17 @@ router.get('/', async (req, res, next) => {
       [...params, pageSize, (page - 1) * pageSize],
     )
 
+    const items = rows.map(shape)
+    const [customValues, periods] = await Promise.all([
+      customValuesForRecords(items.map((item) => item.id)),
+      periodsForRecords(items.map((item) => item.id)),
+    ])
     res.json({
-      items: rows.map(shape),
+      items: items.map((item) => ({
+        ...item,
+        custom: customValues[item.id] || {},
+        periods: periods[item.id] || [],
+      })),
       total: Number(totalRow?.total || 0),
       page,
       pageSize,
@@ -398,7 +433,7 @@ function parseOverrides(raw) {
 }
 
 function duplicateGate(analysis) {
-  const exact = analysis.duplicates?.exact || []
+  const exact = [...(analysis.duplicates?.exact || []), ...(analysis.duplicates?.periods || [])]
   if (exact.length) {
     const detail = exact.map((entry) => `“${entry.columns.join('” and “')}”`).join('; ')
     throw new HttpError(422, `Duplicate columns after normalisation: ${detail}. Rename or remove one of each pair before importing.`)
@@ -416,7 +451,7 @@ router.post('/import/preview', requireWrite, upload.single('file'), async (req, 
     const vendorSummary = buildVendorSummary(analysis, vendors)
     payload.vendorSummary = vendorSummary
     payload.unmatchedVendors = vendorSummary.create.map((entry) => entry.name)
-    payload.canImport = (analysis.duplicates?.exact || []).length === 0
+    payload.canImport = (analysis.duplicates?.exact || []).length === 0 && (analysis.duplicates?.periods || []).length === 0
     res.json(payload)
   } catch (error) {
     next(error)
@@ -453,6 +488,25 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
     const preExistingKeys = new Set(vendors.keys())
     const vendorSummary = buildVendorSummary(analysis, vendors)
 
+    // Any column that is not part of the standard structure is preserved as a
+    // custom column, so an uploaded register is never silently trimmed to the
+    // 23 standard columns. Columns already known by label are reused.
+    const columnByLabel = new Map((await listCustomColumns('assessments')).map((column) => [normalizeHeader(column.label), column]))
+    const preservedColumns = []
+    for (const entry of analysis.extraColumns || []) {
+      const key = normalizeHeader(entry.label)
+      if (!key || columnByLabel.has(key)) continue
+      if (!analysis.rows.some((row) => String(row.raw?.[entry.index] ?? '').trim() !== '')) continue
+      try {
+        const column = await createCustomColumn({ module: 'assessments', label: entry.label, type: 'text' }, req.user)
+        columnByLabel.set(key, column)
+        preservedColumns.push({ index: entry.index, key: column.key, label: column.label })
+      } catch {
+        // A label that cannot become a column (duplicate, too long) is not a
+        // reason to lose the row; it is reported in the import warnings.
+      }
+    }
+
     await tx(async (scoped) => {
       for (const row of analysis.rows) {
         if (!row.valid || existing.has(row.record.dedupeKey)) continue
@@ -466,20 +520,36 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
             matchedVendors.add(result.vendor.name)
           }
         }
+        const recordId = crypto.randomUUID()
         await scoped.query(
           INSERT_SQL,
           insertValues({
-            id: crypto.randomUUID(),
+            id: recordId,
             record,
             vendorId,
             source: 'excel',
             importId,
+            // The original cells and the exact header row they belong to, so
+            // every sheet column can be shown in its own name and order.
             rawRow: JSON.stringify(row.raw),
+            sourceHeaders: JSON.stringify(analysis.headers),
             dedupeKey: record.dedupeKey,
             userId: req.user.id,
             now,
           }),
         )
+        // Year-wise quarterly and FY forecast values are stored per year and
+        // never collapsed into four overwriting fields.
+        await replacePeriods(scoped, recordId, record.periods, now)
+        if (preservedColumns.length) {
+          const values = {}
+          for (const column of preservedColumns) {
+            const value = row.raw?.[column.index]
+            if (value == null || String(value).trim() === '') continue
+            values[column.key] = value
+          }
+          if (Object.keys(values).length) await saveCustomValues(scoped, recordId, values, req.user)
+        }
         imported += 1
       }
 
@@ -497,8 +567,8 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
       await scoped.query(
         `INSERT INTO imports (id, file_name, file_size, stored_path, sheet_name,
            row_count, imported_count, duplicate_count, invalid_count, warnings, imported_by, created_at,
-           vendors_matched, vendors_created)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           vendors_matched, vendors_created, headers)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           importId,
           req.file.originalname,
@@ -514,6 +584,7 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
           now,
           matchedVendors.size,
           createdVendors.size,
+          JSON.stringify(analysis.headers || []),
         ],
       )
 
@@ -533,6 +604,7 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
       importId,
       summary: { ...summary, imported },
       standard: analysis.standard,
+      preservedColumns: preservedColumns.map((column) => column.label),
       vendorSummary: {
         ...vendorSummary,
         matched: [...matchedVendors],
@@ -548,11 +620,232 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
   }
 })
 
+// Record field behind each finalized standard column, used when a record has no
+// original header row of its own (manual entry, or an import from before the
+// header snapshot existed).
+const STANDARD_SOURCE_FIELDS = {
+  department: 'department',
+  costType: 'costType',
+  projectId: 'projectId',
+  projectName: 'projectName',
+  category: 'category',
+  memo: 'memo',
+  bau: 'bau',
+  supplier: 'vendorName',
+  remarks: 'remarks',
+  employeeGl: 'employeeGl',
+  totalBudgetFy: 'totalBudgetFy',
+  spendFy: 'spendFy',
+  savings: 'savings',
+  excess: 'excess',
+  po: 'po',
+  poDate: 'poDate',
+  pr: 'pr',
+  prDate: 'prDate',
+}
+
+// Sheet heading → standard field key (the same catalogue the importer uses),
+// so a column whose value was edited after import shows the current value.
+const FIELD_KEY_BY_HEADER = (() => {
+  const map = new Map()
+  ASSET_FIELDS.forEach((field) => {
+    map.set(normalizeHeader(field.label), field.key)
+    field.synonyms.forEach((synonym) => {
+      const key = normalizeHeader(synonym)
+      if (key && !map.has(key)) map.set(key, field.key)
+    })
+  })
+  return map
+})()
+
+const RECORD_FIELD_BY_KEY = {
+  assetId: 'assetId', serial: 'serial', name: 'name', category: 'category', brand: 'brand', model: 'model',
+  quantity: 'quantity', employee: 'employee', department: 'department', location: 'location', status: 'assetStatus',
+  purchaseDate: 'purchaseDate', price: 'price', currentValue: 'currentValue', warrantyStart: 'warrantyStart',
+  warrantyEnd: 'warrantyEnd', storage: 'storage', storageType: 'storageType', ram: 'ram', processor: 'processor',
+  os: 'os', supplier: 'vendorName', assessmentStatus: 'assessmentStatus', notes: 'notes', costType: 'costType',
+  projectId: 'projectId', projectName: 'projectName', memo: 'memo', bau: 'bau', remarks: 'remarks',
+  employeeGl: 'employeeGl', costQ1: 'costQ1', costQ2: 'costQ2', costQ3: 'costQ3', costQ4: 'costQ4',
+  totalBudgetFy: 'totalBudgetFy', spendFy: 'spendFy', savings: 'savings', excess: 'excess', po: 'po',
+  poDate: 'poDate', pr: 'pr', prDate: 'prDate',
+}
+
+/**
+ * Value for one sheet column: the record's current value when the column maps
+ * to a standard field (so inline edits and reimports show through), otherwise
+ * the original cell. Nothing is invented when both are empty.
+ */
+function sheetColumnValue(item, label, rawValue) {
+  const fieldKey = FIELD_KEY_BY_HEADER.get(normalizeHeader(label))
+  const field = fieldKey ? RECORD_FIELD_BY_KEY[fieldKey] : null
+  if (field) {
+    const current = item[field]
+    if (current != null && String(current).trim() !== '') return sourceValue(current)
+  }
+  return sourceValue(rawValue)
+}
+
+const sourceValue = (value) => {
+  if (value == null) return null
+  if (typeof value === 'number' || typeof value === 'boolean') return value
+  const text = String(value).trim()
+  return text === '' ? null : text
+}
+
+const sortableNumber = (value) => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  const number = Number(text.replace(/[^0-9.-]/g, ''))
+  return Number.isFinite(number) ? number : null
+}
+
+/**
+ * GET /api/assessments/source
+ *
+ * The Asset Inventory "View Records" table. Returns every column of the
+ * original worksheet, in the sheet's own order and with its own headings, for
+ * every record — plus custom columns and year-wise quarter / FY forecast
+ * columns that are not already present in the sheet. Nothing is dropped: the
+ * header snapshot and the raw cells are stored with the record at import time.
+ *
+ * Values keyed by `raw|<label>` come straight from the sheet; cells that are
+ * blank, null or whitespace-only are returned as null so the UI can show "-"
+ * without anything being written back to the database.
+ */
+router.get('/source', async (req, res, next) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1)
+    const pageSize = Math.min(200, Math.max(5, Number(req.query.pageSize) || 50))
+    const search = String(req.query.search || '').trim().toLowerCase()
+    const sortKey = String(req.query.sort || '').trim()
+    const dir = String(req.query.dir) === 'desc' ? 'desc' : 'asc'
+
+    const rows = await query(`${BASE_SELECT} ORDER BY a.created_at DESC, a.id ASC`)
+    const ids = rows.map((row) => row.id)
+    const [customColumns, customValues, periodValues] = await Promise.all([
+      listCustomColumns('assessments'),
+      customValuesForRecords(ids),
+      periodsForRecords(ids),
+    ])
+    const periodColumns = buildPeriodColumns(Object.values(periodValues).flat()).columns
+
+    const seenLabels = new Set()
+    const columns = []
+    const addColumn = (label, key, kind) => {
+      const normalized = normalizeHeader(label)
+      if (!normalized || seenLabels.has(normalized)) return
+      seenLabels.add(normalized)
+      columns.push({ key, label, kind })
+    }
+
+    const items = rows.map((row) => {
+      const item = shape(row)
+      let headers = null
+      try {
+        const parsed = row.source_headers ? JSON.parse(row.source_headers) : null
+        if (Array.isArray(parsed) && parsed.length) headers = parsed.map((label) => String(label ?? '').trim())
+      } catch {
+        headers = null
+      }
+      let raw = null
+      try {
+        const parsed = row.raw_row ? JSON.parse(row.raw_row) : null
+        if (Array.isArray(parsed)) raw = parsed
+      } catch {
+        raw = null
+      }
+
+      const values = {}
+      if (headers) {
+        headers.forEach((label, index) => {
+          addColumn(label, `raw|${label}`, 'sheet')
+          values[`raw|${label}`] = sheetColumnValue(item, label, raw ? raw[index] : null)
+        })
+      } else {
+        // No original header row: the finalized standard columns still appear,
+        // in the approved order, so no record is invisible in this view.
+        STANDARD_ASSESSMENT_KEYS.forEach((key) => {
+          const field = STANDARD_SOURCE_FIELDS[key]
+          if (!field) return
+          const label = fieldLabel(key)
+          addColumn(label, `raw|${label}`, 'sheet')
+          values[`raw|${label}`] = sourceValue(item[field])
+        })
+      }
+
+      for (const column of customColumns) {
+        const value = customValues[item.id]?.[column.key]
+        if (value != null && String(value).trim() !== '') values[`custom|${column.key}`] = String(value)
+      }
+      for (const period of periodValues[item.id] || []) {
+        values[`period|${periodKeyOf(period)}`] = period.amount
+      }
+
+      return {
+        id: item.id,
+        assetId: item.assetId,
+        serial: item.serial,
+        name: item.name,
+        projectId: item.projectId,
+        projectName: item.projectName,
+        memo: item.memo,
+        source: item.source,
+        values,
+      }
+    })
+
+    // Columns added after the sheet, never duplicating a heading it already has.
+    for (const column of customColumns) addColumn(column.label, `custom|${column.key}`, 'custom')
+    for (const column of periodColumns) addColumn(column.label, `period|${column.key}`, 'period')
+
+    const filtered = search
+      ? items.filter((item) => {
+          const identity = [item.assetId, item.serial, item.name, item.projectId, item.projectName, item.memo]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+          if (identity.includes(search)) return true
+          return Object.values(item.values).some((value) => value != null && String(value).toLowerCase().includes(search))
+        })
+      : items
+
+    const sorted = [...filtered]
+    if (sortKey) {
+      sorted.sort((a, b) => {
+        const left = a.values[sortKey] ?? null
+        const right = b.values[sortKey] ?? null
+        if (left == null && right == null) return 0
+        if (left == null) return 1
+        if (right == null) return -1
+        const leftNumber = sortableNumber(left)
+        const rightNumber = sortableNumber(right)
+        const comparison = leftNumber != null && rightNumber != null
+          ? leftNumber - rightNumber
+          : String(left).localeCompare(String(right), undefined, { numeric: true })
+        return dir === 'desc' ? -comparison : comparison
+      })
+    }
+
+    const start = (page - 1) * pageSize
+    res.json({
+      columns,
+      items: sorted.slice(start, start + pageSize),
+      total: sorted.length,
+      page,
+      pageSize,
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.get('/:id', async (req, res, next) => {
   try {
     const row = await one(`${BASE_SELECT} WHERE a.id = ?`, [req.params.id])
     if (!row) return res.status(404).json({ error: 'Assessment not found' })
-    res.json({ item: shape(row) })
+    const item = shape(row)
+    res.json({ item: { ...item, custom: await customValuesForRecord(item.id), periods: await periodsForRecord(item.id) } })
   } catch (error) {
     next(error)
   }
@@ -570,20 +863,36 @@ router.post('/', requireWrite, async (req, res, next) => {
     const id = crypto.randomUUID()
 
     try {
-      await query(
-        INSERT_SQL,
-        insertValues({
-          id,
-          record,
-          vendorId: vendor?.id || null,
-          source: 'manual',
-          importId: null,
-          rawRow: null,
-          dedupeKey: record.dedupeKey,
-          userId: req.user.id,
-          now,
-        }),
-      )
+      await tx(async (scoped) => {
+        await scoped.query(
+          INSERT_SQL,
+          insertValues({
+            id,
+            record,
+            vendorId: vendor?.id || null,
+            source: 'manual',
+            importId: null,
+            rawRow: null,
+            sourceHeaders: null,
+            dedupeKey: record.dedupeKey,
+            userId: req.user.id,
+            now,
+          }),
+        )
+        await replacePeriods(scoped, id, record.periods, now)
+        if (req.body?.custom) {
+          const saved = await saveCustomValues(scoped, id, req.body.custom, req.user)
+          if (saved.errors.length) throw new HttpError(422, saved.errors[0])
+        }
+        await writeAudit(scoped, {
+          module: 'assessments',
+          recordId: id,
+          action: 'create',
+          label: record.assetId || record.name || record.projectName || record.memo || null,
+          user: req.user,
+          changes: [],
+        })
+      })
     } catch (error) {
       if (/unique|duplicate/i.test(String(error.message))) {
         return res.status(409).json({ error: 'An assessment for this asset or project on this date already exists' })
@@ -592,7 +901,8 @@ router.post('/', requireWrite, async (req, res, next) => {
     }
 
     const created = await one(`${BASE_SELECT} WHERE a.id = ?`, [id])
-    res.status(201).json({ item: shape(created) })
+    const createdItem = shape(created)
+    res.status(201).json({ item: { ...createdItem, custom: await customValuesForRecord(id), periods: await periodsForRecord(id) } })
   } catch (error) {
     next(error)
   }
@@ -603,52 +913,77 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
     const existing = await one('SELECT * FROM assessments WHERE id = ?', [req.params.id])
     if (!existing) return res.status(404).json({ error: 'Assessment not found' })
 
+    // A field present in the request wins even when it is blank, so an inline
+    // edit can clear a cell; a field the request omits keeps its stored value.
+    const pick = (key, column) => (Object.prototype.hasOwnProperty.call(req.body, key) ? req.body[key] : existing[column])
     const merged = {
-      assetId: req.body.assetId ?? existing.asset_id,
-      serial: req.body.serial ?? existing.serial,
-      name: req.body.name ?? existing.name,
-      category: req.body.category ?? existing.category,
-      brand: req.body.brand ?? existing.brand,
-      model: req.body.model ?? existing.model,
-      quantity: req.body.quantity ?? existing.quantity,
-      employee: req.body.employee ?? existing.employee,
-      department: req.body.department ?? existing.department,
-      location: req.body.location ?? existing.location,
-      assetStatus: req.body.assetStatus ?? existing.asset_status,
-      purchaseDate: req.body.purchaseDate ?? existing.purchase_date,
-      price: req.body.price ?? existing.price,
-      currentValue: req.body.currentValue ?? existing.current_value,
-      warrantyStart: req.body.warrantyStart ?? existing.warranty_start,
-      warrantyEnd: req.body.warrantyEnd ?? existing.warranty_end,
-      storage: req.body.storage ?? existing.storage,
-      storageType: req.body.storageType ?? existing.storage_type,
-      ram: req.body.ram ?? existing.ram,
-      processor: req.body.processor ?? existing.processor,
-      os: req.body.os ?? existing.os,
-      vendorName: req.body.vendorName ?? existing.vendor_name,
-      assessmentStatus: req.body.assessmentStatus ?? existing.assessment_status,
-      notes: req.body.notes ?? existing.notes,
-      costType: req.body.costType ?? existing.cost_type,
-      projectId: req.body.projectId ?? existing.project_id,
-      projectName: req.body.projectName ?? existing.project_name,
-      memo: req.body.memo ?? existing.memo,
-      bau: req.body.bau ?? existing.bau,
-      remarks: req.body.remarks ?? existing.remarks,
-      costQ1: req.body.costQ1 ?? existing.cost_q1,
-      costQ2: req.body.costQ2 ?? existing.cost_q2,
-      costQ3: req.body.costQ3 ?? existing.cost_q3,
-      costQ4: req.body.costQ4 ?? existing.cost_q4,
-      totalBudgetFy: req.body.totalBudgetFy ?? existing.total_budget_fy,
-      spendFy: req.body.spendFy ?? existing.spend_fy,
-      savings: req.body.savings ?? existing.savings,
-      excess: req.body.excess ?? existing.excess,
-      po: req.body.po ?? existing.po,
-      poDate: req.body.poDate ?? existing.po_date,
-      pr: req.body.pr ?? existing.pr,
-      prDate: req.body.prDate ?? existing.pr_date,
+      assetId: pick('assetId', 'asset_id'),
+      serial: pick('serial', 'serial'),
+      name: pick('name', 'name'),
+      category: pick('category', 'category'),
+      brand: pick('brand', 'brand'),
+      model: pick('model', 'model'),
+      quantity: pick('quantity', 'quantity'),
+      employee: pick('employee', 'employee'),
+      department: pick('department', 'department'),
+      location: pick('location', 'location'),
+      assetStatus: pick('assetStatus', 'asset_status'),
+      purchaseDate: pick('purchaseDate', 'purchase_date'),
+      price: pick('price', 'price'),
+      currentValue: pick('currentValue', 'current_value'),
+      warrantyStart: pick('warrantyStart', 'warranty_start'),
+      warrantyEnd: pick('warrantyEnd', 'warranty_end'),
+      storage: pick('storage', 'storage'),
+      storageType: pick('storageType', 'storage_type'),
+      ram: pick('ram', 'ram'),
+      processor: pick('processor', 'processor'),
+      os: pick('os', 'os'),
+      vendorName: pick('vendorName', 'vendor_name'),
+      assessmentStatus: pick('assessmentStatus', 'assessment_status'),
+      notes: pick('notes', 'notes'),
+      costType: pick('costType', 'cost_type'),
+      projectId: pick('projectId', 'project_id'),
+      projectName: pick('projectName', 'project_name'),
+      memo: pick('memo', 'memo'),
+      bau: pick('bau', 'bau'),
+      remarks: pick('remarks', 'remarks'),
+      employeeGl: pick('employeeGl', 'employee_gl'),
+      costQ1: pick('costQ1', 'cost_q1'),
+      costQ2: pick('costQ2', 'cost_q2'),
+      costQ3: pick('costQ3', 'cost_q3'),
+      costQ4: pick('costQ4', 'cost_q4'),
+      totalBudgetFy: pick('totalBudgetFy', 'total_budget_fy'),
+      spendFy: pick('spendFy', 'spend_fy'),
+      savings: pick('savings', 'savings'),
+      excess: pick('excess', 'excess'),
+      po: pick('po', 'po'),
+      poDate: pick('poDate', 'po_date'),
+      pr: pick('pr', 'pr'),
+      prDate: pick('prDate', 'pr_date'),
     }
 
-    const { record, errors } = normalizeAssessment(merged, { source: existing.source || 'manual' })
+    // Year-wise values: a full list from the edit form replaces them, one
+    // period from an inline cell upserts or clears just that quarter/year.
+    const currentPeriods = await periodsForRecord(existing.id)
+    const mergedYear = classificationFromPoDate(merged.poDate)?.year ?? null
+    let nextPeriods = currentPeriods
+    let periodsOverride
+    if (Array.isArray(req.body.periods)) {
+      nextPeriods = normalisePeriods(req.body.periods, { defaultYear: mergedYear })
+      periodsOverride = nextPeriods
+    } else if (req.body.period && typeof req.body.period === 'object') {
+      const key = periodKeyOf(req.body.period)
+      nextPeriods = [
+        ...currentPeriods.filter((period) => periodKeyOf(period) !== key),
+        ...normalisePeriods([req.body.period], { defaultYear: mergedYear }),
+      ]
+      periodsOverride = nextPeriods
+    }
+
+    const { record, errors } = normalizeAssessment(merged, {
+      source: existing.source || 'manual',
+      periods: periodsOverride,
+    })
     if (errors.length) return res.status(422).json({ error: errors[0], errors })
 
     const clash = await one('SELECT id FROM assessments WHERE dedupe_key = ? AND id <> ?', [record.dedupeKey, existing.id])
@@ -658,13 +993,51 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
       ? await one('SELECT id FROM vendors WHERE name_normalized = ?', [normalizeVendorName(record.vendorName)])
       : null
 
-    await query(
-      UPDATE_SQL,
-      updateValues(record, vendor?.id || null, record.dedupeKey, new Date().toISOString(), existing.id),
-    )
+    const before = { ...shape(existing), periodSignature: periodSignature(currentPeriods) }
+    const beforeCustom = await customValuesForRecord(existing.id)
+    const customColumns = req.body?.custom ? await listCustomColumns('assessments') : []
+    await tx(async (scoped) => {
+      const now = new Date().toISOString()
+      await scoped.query(
+        UPDATE_SQL,
+        updateValues(record, vendor?.id || null, record.dedupeKey, now, existing.id),
+      )
+      if (periodsOverride !== undefined) await replacePeriods(scoped, existing.id, record.periods, now)
+      if (req.body?.custom) {
+        const saved = await saveCustomValues(scoped, existing.id, req.body.custom, req.user)
+        if (saved.errors.length) throw new HttpError(422, saved.errors[0])
+      }
+      // Custom-field edits are audited alongside standard fields, so a change to
+      // a user-defined column is as traceable as a change to Cost Type.
+      const customChanges = []
+      if (req.body?.custom) {
+        for (const [key, value] of Object.entries(req.body.custom)) {
+          const column = customColumns.find((entry) => entry.key === key)
+          if (!column) continue
+          const from = beforeCustom[key] ?? null
+          const to = value === '' || value == null ? null : String(value)
+          if (String(from ?? '') !== String(to ?? '')) {
+            customChanges.push({ field: `custom:${key}`, label: column.label, from, to })
+          }
+        }
+      }
+      // Only the fields that actually changed are written to the audit trail.
+      const changes = [...diffRecords(before, record, AUDIT_LABELS), ...customChanges]
+      if (changes.length) {
+        await writeAudit(scoped, {
+          module: 'assessments',
+          recordId: existing.id,
+          action: 'update',
+          label: before.assetId || before.name || before.projectName || before.memo || null,
+          user: req.user,
+          changes,
+        })
+      }
+    })
 
     const updated = await one(`${BASE_SELECT} WHERE a.id = ?`, [existing.id])
-    res.json({ item: shape(updated) })
+    const updatedItem = shape(updated)
+    res.json({ item: { ...updatedItem, custom: await customValuesForRecord(updatedItem.id), periods: await periodsForRecord(updatedItem.id) } })
   } catch (error) {
     next(error)
   }
@@ -705,6 +1078,14 @@ router.post('/bulk-delete', requireWrite, async (req, res, next) => {
       for (const row of rows) {
         recycleIds.push(await recordDeletion(scoped, 'assessments', row, req.user))
         await scoped.query('DELETE FROM assessments WHERE id = ?', [row.id])
+        await writeAudit(scoped, {
+          module: 'assessments',
+          recordId: row.id,
+          action: 'delete',
+          label: row.asset_id || row.name || row.project_name || row.memo || null,
+          user: req.user,
+          changes: [],
+        })
       }
       return { deleted: rows.length, recycleIds }
     })
@@ -722,6 +1103,14 @@ router.delete('/:id', requireWrite, async (req, res, next) => {
     const recycleId = await tx(async (scoped) => {
       const id = await recordDeletion(scoped, 'assessments', existing, req.user)
       await scoped.query('DELETE FROM assessments WHERE id = ?', [existing.id])
+      await writeAudit(scoped, {
+        module: 'assessments',
+        recordId: existing.id,
+        action: 'delete',
+        label: existing.asset_id || existing.name || existing.project_name || existing.memo || null,
+        user: req.user,
+        changes: [],
+      })
       return id
     })
     res.json({ ok: true, recycleId })
@@ -730,5 +1119,5 @@ router.delete('/:id', requireWrite, async (req, res, next) => {
   }
 })
 
-export { shape as shapeAssessment }
+export { shape as shapeAssessment, INSERT_SQL, INSERT_COLUMNS, insertValues, UPDATE_SQL, updateValues }
 export default router

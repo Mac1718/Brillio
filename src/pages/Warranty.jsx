@@ -342,7 +342,7 @@ export default function Warranty({ assets, dataset, settings, tickets, maintenan
           title="No support ticket sheet detected"
           description="Add a second worksheet with ticket columns (Ticket ID, Status, Issue Category, Priority, Department, Opened, Resolved or Resolution Time) and it will appear here automatically."
           action={
-            <button type="button" className="btn" onClick={() => navigate('upload')}>
+            <button type="button" className="btn" onClick={() => navigate('excel')}>
               Upload another workbook
             </button>
           }

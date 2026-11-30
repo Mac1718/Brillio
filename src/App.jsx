@@ -11,7 +11,6 @@ import Hardware from './pages/Hardware'
 import Warranty from './pages/Warranty'
 import Costs from './pages/Costs'
 import Reports from './pages/Reports'
-import UploadPage from './pages/UploadPage'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
 import Assessments from './pages/Assessments'
@@ -26,9 +25,16 @@ import { buildMaintenance, buildTickets } from './lib/normalize'
 import { api } from './lib/api'
 import { useAuth } from './auth/AuthContext'
 import Departments from './pages/Departments'
+import CostType from './pages/CostType'
+import ExcelCenter from './pages/ExcelCenter'
+import AuditLogs from './pages/AuditLogs'
 
 const TITLES = {
   overview: 'Overview',
+  capex: 'CAPEX Management',
+  opex: 'OPEX Management',
+  excel: 'Excel Center',
+  audit: 'Audit Logs',
   assessments: 'Assessment Records',
   analytics: 'Quarterly & Yearly Analytics',
   inventory: 'Asset Inventory',
@@ -39,7 +45,6 @@ const TITLES = {
   reports: 'Reports',
   vendors: 'Vendors',
   sam: 'SAM – Software Asset Management',
-  upload: 'Excel Upload',
   users: 'Create Users',
   recycle: 'Recycle Bin',
   settings: 'Settings',
@@ -105,7 +110,7 @@ export default function App() {
 
   // Leaving an admin-only page (for example after a role change) clears it.
   useEffect(() => {
-    if (!isAdmin && ['users', 'upload', 'recycle'].includes(page)) setPage('overview')
+    if (!isAdmin && ['users', 'recycle', 'audit'].includes(page)) setPage('overview')
   }, [isAdmin, page])
 
   const assets = useMemo(() => records.map((record, index) => recordToAsset(record, index)), [records])
@@ -120,8 +125,12 @@ export default function App() {
     [extras.maintenance, settings],
   )
 
+  // Legacy page ids map onto the consolidated modules so old links and
+  // bookmarks keep working after the Excel Upload and Financial Records
+  // pages were merged into Excel Center and Assessment Records.
   const navigate = (next) => {
-    setPage(next)
+    const target = next === 'upload' ? 'excel' : next === 'records' ? 'assessments' : next
+    setPage(target)
     setMenuOpen(false)
   }
 
@@ -162,13 +171,28 @@ export default function App() {
 
   const renderPage = () => {
     if (page === 'overview') return <Overview {...pageProps} />
-    if (page === 'assessments') return <Assessments notify={notify} refreshKey={refreshToken} onChanged={refresh} />
+    if (page === 'capex' || page === 'opex') {
+      return (
+        <CostType
+          type={page === 'capex' ? 'CAPEX' : 'OPEX'}
+          notify={notify}
+          settings={settings}
+          refreshKey={refreshToken}
+          onChanged={refresh}
+          navigate={navigate}
+        />
+      )
+    }
+    if (page === 'excel') {
+      return <ExcelCenter notify={notify} settings={settings} onChanged={refresh} navigate={navigate} />
+    }
+    if (page === 'audit' && isAdmin) return <AuditLogs />
+    if (page === 'assessments') return <Assessments notify={notify} settings={settings} refreshKey={refreshToken} onChanged={refresh} navigate={navigate} />
     if (page === 'analytics') return <Analytics refreshKey={refreshToken} settings={settings} />
     if (page === 'vendors') return <Vendors notify={notify} />
     if (page === 'sam') return <Sam notify={notify} refreshKey={refreshToken} />
     if (page === 'users' && isAdmin) return <Users notify={notify} />
     if (page === 'recycle' && isAdmin) return <RecycleBin notify={notify} refreshKey={refreshToken} onChanged={refresh} />
-    if (page === 'upload' && isAdmin) return <UploadPage notify={notify} onImported={refresh} />
     if (page === 'settings') {
       return (
         <Settings theme={theme} setTheme={setTheme} notify={notify} onCleared={refresh} />
@@ -185,7 +209,7 @@ export default function App() {
           </p>
           {isAdmin ? (
             <div className="mt-4 flex gap-2">
-              <button type="button" className="btn btn-primary" onClick={() => navigate('upload')}>Upload Excel</button>
+              <button type="button" className="btn btn-primary" onClick={() => navigate('excel')}>Upload Excel</button>
               <button type="button" className="btn" onClick={() => navigate('assessments')}>Add manually</button>
             </div>
           ) : null}
@@ -223,7 +247,7 @@ export default function App() {
           theme={theme === 'dark' ? 'dark' : 'light'}
           onToggleTheme={toggleTheme}
           onMenu={() => setMenuOpen(true)}
-          onUpload={isAdmin ? () => navigate('upload') : null}
+          onUpload={isAdmin ? () => navigate('excel') : null}
           user={user}
         />
 
