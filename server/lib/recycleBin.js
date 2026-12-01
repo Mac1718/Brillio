@@ -254,15 +254,35 @@ export async function restoreRecords(ids) {
   }
 }
 
+/**
+ * Related rows (year-wise periods and custom values) are keyed by record id
+ * rather than by foreign key, so permanently removing a snapshot must remove
+ * them explicitly. Restoring does not need this: the rows stay in place and the
+ * re-inserted record picks them up again with the same id.
+ */
+async function removeRelatedRows(entries) {
+  const assessmentIds = entries
+    .filter((entry) => entry.module === 'assessments' && entry.record_id)
+    .map((entry) => entry.record_id)
+  if (!assessmentIds.length) return
+  for (let index = 0; index < assessmentIds.length; index += 200) {
+    const chunk = assessmentIds.slice(index, index + 200)
+    const ph = chunk.map(() => '?').join(', ')
+    await query(`DELETE FROM assessment_periods WHERE record_id IN (${ph})`, chunk)
+    await query(`DELETE FROM custom_values WHERE record_id IN (${ph})`, chunk)
+  }
+}
+
 /** Permanently remove records the user explicitly chose to purge. */
 export async function purgeRecords(ids) {
   const unique = [...new Set((Array.isArray(ids) ? ids : []).filter((value) => typeof value === 'string' && value))]
   if (!unique.length) throw new HttpError(422, 'Select the records to delete permanently')
   if (unique.length > 200) throw new HttpError(422, 'Delete at most 200 records at a time')
   const ph = unique.map(() => '?').join(', ')
-  const existing = await query(`SELECT id FROM recycle_bin WHERE id IN (${ph})`, unique)
+  const existing = await query(`SELECT id, module, record_id FROM recycle_bin WHERE id IN (${ph})`, unique)
   if (!existing.length) return { deleted: 0 }
   const keep = existing.map((row) => row.id)
+  await removeRelatedRows(existing)
   await query(`DELETE FROM recycle_bin WHERE id IN (${keep.map(() => '?').join(', ')})`, keep)
   return { deleted: keep.length }
 }
@@ -270,8 +290,13 @@ export async function purgeRecords(ids) {
 /** Scheduled job: only ever removes snapshots whose 72 hours have fully elapsed. */
 export async function cleanupExpired() {
   const now = new Date().toISOString()
-  const due = await one('SELECT COUNT(*) AS total FROM recycle_bin WHERE expires_at <= ?', [now])
-  const total = Number(due?.total || 0)
-  if (total) await query('DELETE FROM recycle_bin WHERE expires_at <= ?', [now])
+  const due = await query('SELECT id, module, record_id FROM recycle_bin WHERE expires_at <= ?', [now])
+  const total = due.length
+  if (total) {
+    await removeRelatedRows(due)
+    const ids = due.map((row) => row.id)
+    const ph = ids.map(() => '?').join(', ')
+    await query(`DELETE FROM recycle_bin WHERE id IN (${ph})`, ids)
+  }
   return total
 }

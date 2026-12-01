@@ -207,10 +207,10 @@ function VendorDrawer({ vendorId, onClose, onOpenProfile, onExport, onEdit, isAd
   const location = state.data?.location
 
   return (
-    <aside className="vendor-drawer" role="dialog" aria-label="Vendor intelligence panel">
+    <aside className="vendor-drawer" role="dialog" aria-label="Vendor details panel">
       <div className="vendor-drawer-head">
         <span className="vendor-drawer-kicker">
-          <MapPin size={12} /> Vendor intelligence
+          <MapPin size={12} /> Vendor details
         </span>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close vendor panel">
           <X size={15} />
@@ -640,7 +640,7 @@ export default function Vendors({ notify }) {
   return (
     <div className="fade-in">
       <PageHeader
-        title="Global Vendor Intelligence"
+        title="Vendor Directory"
         description="A country-level view of the vendor network. Search a country or vendor, open a country to read its vendor profile, and open any vendor without leaving the map."
         actions={
           isAdmin ? (
@@ -773,9 +773,9 @@ export default function Vendors({ notify }) {
 
         <div className="gi-results">
           {selectedCountry && countryIntel ? (
-            <aside className="gi-country-panel" aria-label={`${selectedCountry.name} intelligence`}>
+            <aside className="gi-country-panel" aria-label={`${selectedCountry.name} vendor details`}>
               <div className="gi-country-head">
-                <span className="gi-country-kicker">Country intelligence</span>
+                <span className="gi-country-kicker">Country details</span>
                 <button type="button" className="gi-country-close" onClick={resetScope} aria-label="Close country panel">
                   <X size={14} />
                 </button>

@@ -8,7 +8,7 @@ import { authenticate, requireWrite } from '../auth.js'
 import { HttpError } from '../lib/http.js'
 import { buildWorkbook } from '../lib/excelWorkbook.js'
 import { ASSET_FIELDS, normalizeHeader } from '../../src/lib/fields.js'
-import { classificationFromPoDate, normalizeAssessment } from '../lib/validate.js'
+import { classificationFromPoDate, dedupeKeyFor, normalizeAssessment } from '../lib/validate.js'
 import { classifyCostType } from '../lib/costType.js'
 import { normalisePeriods, parsePeriodHeader, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
 import { mergeMappedPeriods, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
@@ -387,7 +387,7 @@ async function analyseSync(buffer, fileName) {
         const clash = await one('SELECT id FROM assessments WHERE dedupe_key = ? AND id <> ?', [normalised.record.dedupeKey, current.id])
         if (clash) {
           result.action = 'error'
-          result.errors.push('Another record already uses this asset, project and PO Date')
+          result.errors.push('Another record already uses this asset or project with this PO Number, PO Date, vendor and cost type')
           results.push(result)
           continue
         }
@@ -410,12 +410,7 @@ async function analyseSync(buffer, fileName) {
         continue
       }
       const record = normalised.record
-      if (!record.dedupeKey) {
-        record.dedupeKey = crypto
-          .createHash('sha256')
-          .update(`${JSON.stringify(row.cells)}|${record.assessmentYear || ''}|${record.assessmentQuarter || ''}`)
-          .digest('hex')
-      }
+      if (!record.dedupeKey) record.dedupeKey = dedupeKeyFor(record)
       if (existingKeys.has(record.dedupeKey) || seenNewKeys.has(record.dedupeKey)) {
         result.action = 'skip'
         result.warnings.push('An identical record already exists, so this row was skipped')

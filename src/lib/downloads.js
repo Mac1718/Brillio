@@ -59,5 +59,20 @@ export async function downloadBlob(path, { method = 'GET', body, fallback = 'dow
 export const downloadRecordPdf = (module, id, fallback) =>
   downloadBlob(`/${module}/${id}/pdf`, { fallback })
 
+export const downloadRecordExcel = (module, id, fallback) =>
+  downloadBlob(`/${module}/${id}/excel`, { fallback })
+
 export const downloadSelectionZip = (module, ids, fallback) =>
   downloadBlob('/exports/zip', { method: 'POST', body: { module, ids }, fallback })
+
+/**
+ * Excel export of the Budget register. The workbook is built on the server from
+ * the stored rows, so the file always matches the database rather than the
+ * rows a browser tab happens to be holding.
+ */
+export function downloadBudgetExcel(scope, { ids = [], search = '' } = {}) {
+  const params = new URLSearchParams({ scope })
+  if (scope === 'selected') params.set('ids', ids.join(','))
+  if (scope === 'filtered' && search) params.set('search', search)
+  return downloadBlob(`/assessments/export?${params.toString()}`, { fallback: 'Budget.xlsx' })
+}

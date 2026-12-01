@@ -1,24 +1,102 @@
-import { useMemo, useState } from 'react'
-import { Download, Table2, UploadCloud } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Columns3, Download, FileSpreadsheet, Pencil, Table2, UploadCloud, X } from 'lucide-react'
 import InventoryTable from '../components/InventoryTable'
 import SourceRecordsTable from '../components/SourceRecordsTable'
+import AssessmentEditor from '../components/AssessmentEditor'
+import { CustomColumnDialog, ManageColumnsDialog } from '../components/CustomColumnDialogs'
 import { PageHeader } from '../components/ui'
-import { downloadAssets } from '../lib/exporter'
+import { downloadBudgetExcel } from '../lib/downloads'
+import { api } from '../lib/api'
 import { formatCurrency, formatDate } from '../lib/format'
 
-export default function InventoryPage({ assets, dataset, settings, onSelect, notify }) {
+/**
+ * Budget (formerly Asset Inventory).
+ *
+ * The register view reads the database through /api/assessments/source, so it
+ * shows every stored column, the custom columns and the year-wise periods.
+ * Records can be selected individually or by page and exported to Excel in
+ * three scopes: the selection, the current search result, or the whole module.
+ */
+export default function InventoryPage({ assets, dataset, settings, onSelect, notify, refreshKey = 0, onChanged }) {
   const [view, setView] = useState('records')
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [columns, setColumns] = useState([])
+  const [searchTerm, setSearchTerm] = useState('')
+  const [editingId, setEditingId] = useState(null)
+  const [columnModal, setColumnModal] = useState(false)
+  const [manageModal, setManageModal] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState('')
+
   const totalValue = assets.reduce((sum, asset) => sum + (Number.isFinite(asset.price) ? asset.price : 0), 0)
   const assetById = useMemo(() => new Map(assets.filter((asset) => asset.id).map((asset) => [asset.id, asset])), [assets])
+
+  const loadColumns = useCallback(async () => {
+    try {
+      const data = await api.get('/custom-fields?module=assessments')
+      setColumns(data.items || [])
+    } catch {
+      setColumns([])
+    }
+  }, [])
+
+  useEffect(() => {
+    loadColumns()
+  }, [loadColumns, refreshKey])
+
+  const afterChange = () => {
+    setReloadKey((value) => value + 1)
+    loadColumns()
+    onChanged?.()
+  }
+
+  const toggleSelected = (id) =>
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const toggleAllPage = (ids) =>
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (ids.every((id) => next.has(id))) ids.forEach((id) => next.delete(id))
+      else ids.forEach((id) => next.add(id))
+      return next
+    })
+
+  const exportExcel = async (scope) => {
+    if (busy) return
+    const ids = [...selectedIds]
+    if (scope === 'selected' && !ids.length) {
+      notify?.('Select at least one record to export')
+      return
+    }
+    if (scope === 'filtered' && !searchTerm) {
+      notify?.('Enter a search to export filtered records')
+      return
+    }
+    setBusy(scope)
+    try {
+      const result = await downloadBudgetExcel(scope, { ids, search: searchTerm })
+      notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported to ${result.filename}`)
+      if (scope === 'selected') setSelectedIds(new Set())
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
 
   return (
     <div className="fade-in">
       <PageHeader
-        title="Asset Inventory"
-        description={`Every row from “${dataset.fileName}” · ${dataset.sheetName}. View Records shows every column of the imported sheet in its original order; Summary is the asset card view. Search, sort and open any record.`}
+        title="Budget"
+        description={`Budget register for “${dataset.fileName}” · ${dataset.sheetName}. Every stored column is listed in its original order, with custom columns and year-wise quarter values. Blank cells show “-”.`}
         actions={
           <>
-            <div className="inline-flex overflow-hidden rounded-[8px] border" style={{ borderColor: 'var(--border)' }} role="tablist" aria-label="Asset inventory view">
+            <div className="inline-flex overflow-hidden rounded-[8px] border" style={{ borderColor: 'var(--border)' }} role="tablist" aria-label="Budget view">
               <button
                 type="button"
                 role="tab"
@@ -26,7 +104,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
                 className={`btn btn-sm rounded-none border-0 ${view === 'records' ? 'btn-primary' : ''}`}
                 onClick={() => setView('records')}
               >
-                <Table2 size={13} /> View Records
+                <Table2 size={13} /> Records
               </button>
               <button
                 type="button"
@@ -38,15 +116,23 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
                 Summary
               </button>
             </div>
+            <button type="button" className="btn" onClick={() => setColumnModal(true)}>
+              <Columns3 size={14} /> Add column
+            </button>
+            <button type="button" className="btn" onClick={() => setManageModal(true)} disabled={!columns.length}>
+              Manage columns
+            </button>
+            <button type="button" className="btn" onClick={() => exportExcel('all')} disabled={Boolean(busy)}>
+              <Download size={14} /> Export all
+            </button>
             <button
               type="button"
               className="btn"
-              onClick={() => {
-                downloadAssets(assets, `it-asset-inventory-${new Date().toISOString().slice(0, 10)}.xlsx`)
-                notify?.('Full inventory exported')
-              }}
+              onClick={() => exportExcel('filtered')}
+              disabled={Boolean(busy) || !searchTerm}
+              title={searchTerm ? `Export the ${searchTerm} results` : 'Search first to export a filtered set'}
             >
-              <Download size={14} /> Export all
+              <FileSpreadsheet size={14} /> Export filtered
             </button>
           </>
         }
@@ -54,10 +140,10 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
-          { label: 'Rows in dataset', value: assets.length },
+          { label: 'Records', value: assets.length },
           { label: 'With purchase price', value: assets.filter((a) => Number.isFinite(a.price)).length },
-          { label: 'Assigned to someone', value: assets.filter((a) => a.employee).length },
-          { label: 'Recorded purchase value', value: formatCurrency(totalValue, settings.currency) },
+          { label: 'Assigned', value: assets.filter((a) => a.employee).length },
+          { label: 'Purchase value', value: formatCurrency(totalValue, settings.currency) },
         ].map((item) => (
           <div key={item.label} className="card px-4 py-3">
             <div className="text-[11.5px] font-medium uppercase tracking-[0.05em] faint">{item.label}</div>
@@ -66,22 +152,80 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
         ))}
       </div>
 
+      {selectedIds.size ? (
+        <div className="recycle-bulkbar" role="region" aria-label="Selected records">
+          <span>
+            {selectedIds.size} record{selectedIds.size === 1 ? '' : 's'} selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => exportExcel('selected')} disabled={Boolean(busy)}>
+              <Download size={13} /> {busy === 'selected' ? 'Exporting…' : 'Export selected'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setSelectedIds(new Set())}>
+              <X size={13} /> Clear selection
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {view === 'records' ? (
         <SourceRecordsTable
           settings={settings}
           fileName={dataset.fileName}
+          selectedIds={selectedIds}
+          onToggleSelected={toggleSelected}
+          onToggleAllPage={toggleAllPage}
+          onSearchTerm={setSearchTerm}
+          onEdit={setEditingId}
+          reloadKey={reloadKey}
           onSelect={(id) => {
             const asset = assetById.get(id)
             if (asset) onSelect?.(asset)
           }}
         />
       ) : (
-        <InventoryTable assets={assets} dataset={dataset} settings={settings} onSelect={onSelect} notify={notify} title="All Assets" />
+        <InventoryTable assets={assets} dataset={dataset} settings={settings} onSelect={onSelect} notify={notify} title="Budget records" />
       )}
 
       <p className="mt-3 flex items-center gap-1.5 text-[11px] faint">
         <UploadCloud size={12} /> Source imported {formatDate(dataset.importedAt)} · {dataset.headers.length} columns mapped to {Object.keys(dataset.mapping).length} fields.
       </p>
+
+      {editingId ? (
+        <AssessmentEditor
+          key={editingId}
+          recordId={editingId}
+          columns={columns}
+          notify={notify}
+          onClose={() => setEditingId(null)}
+          onSaved={() => {
+            setEditingId(null)
+            afterChange()
+          }}
+        />
+      ) : null}
+
+      {columnModal ? (
+        <CustomColumnDialog
+          module="assessments"
+          notify={notify}
+          onClose={() => setColumnModal(false)}
+          onSaved={() => {
+            setColumnModal(false)
+            afterChange()
+          }}
+        />
+      ) : null}
+
+      {manageModal ? (
+        <ManageColumnsDialog
+          columns={columns}
+          module="assessments"
+          notify={notify}
+          onClose={() => setManageModal(false)}
+          onChanged={afterChange}
+        />
+      ) : null}
     </div>
   )
 }

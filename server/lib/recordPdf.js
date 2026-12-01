@@ -190,6 +190,17 @@ function softwareDocument(record) {
           { text: text(record.remarks, 'No remarks recorded for this licence.'), fontSize: 9, color: BODY, lineHeight: 1.4 },
         ],
       },
+      ...(record.customColumns?.length
+        ? [
+            sectionTitle('Custom columns'),
+            detailTable(
+              record.customColumns.map((column) => [
+                column.label,
+                column.value == null || String(column.value).trim() === '' ? '-' : String(column.value),
+              ]),
+            ),
+          ]
+        : []),
       sectionTitle('Record metadata'),
       detailTable([
         ['Source', record.source === 'excel' ? 'Excel import' : 'Manual entry'],

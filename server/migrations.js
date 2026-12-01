@@ -7,6 +7,7 @@ import { config } from './config.js'
 import { detectSheetStructure } from '../src/lib/excel.js'
 import { normalizeVendorName } from './lib/vendors.js'
 import { dedupeKeyFor } from './lib/validate.js'
+import { dedupeKeyForSoftware } from './lib/software.js'
 
 const migrations = [
   {
@@ -496,6 +497,128 @@ const migrations = [
         } catch {
           // A missing or unreadable historic file is not fatal: those records
           // simply show the standard columns instead of their sheet columns.
+        }
+      }
+    },
+  },
+  {
+    // SAM fields are optional, so the software name, expire date and dedupe key
+    // can no longer be NOT NULL. SQLite cannot drop a constraint in place, so
+    // the table is rebuilt once; stored values are copied unchanged and dedupe
+    // keys are recomputed with the current rule so a re-uploaded file still
+    // matches the rows it created.
+    id: '015_software_optional_fields',
+    async run() {
+      await exec(`
+        CREATE TABLE software_assets_rebuild (
+          id TEXT PRIMARY KEY,
+          name TEXT,
+          purchased_date TEXT,
+          expiry_date TEXT,
+          vendor_id TEXT,
+          vendor_name TEXT,
+          licence_type TEXT,
+          licence_quantity INTEGER,
+          software_status TEXT,
+          remarks TEXT,
+          dedupe_key TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          source TEXT,
+          raw_row TEXT
+        )
+      `)
+      await exec(`
+        INSERT INTO software_assets_rebuild (
+          id, name, purchased_date, expiry_date, vendor_id, vendor_name, licence_type,
+          licence_quantity, software_status, remarks, dedupe_key, created_by, created_at,
+          updated_at, source, raw_row)
+        SELECT id, name, purchased_date, expiry_date, vendor_id, vendor_name, licence_type,
+          licence_quantity, software_status, remarks, dedupe_key, created_by, created_at,
+          updated_at, source, raw_row
+        FROM software_assets
+      `)
+      await exec('DROP TABLE software_assets')
+      await exec('ALTER TABLE software_assets_rebuild RENAME TO software_assets')
+
+      const rows = await query('SELECT * FROM software_assets')
+      for (const row of rows) {
+        const key = dedupeKeyForSoftware({
+          name: row.name,
+          vendorName: row.vendor_name,
+          softwareStatus: row.software_status,
+          purchasedDate: row.purchased_date,
+          expiryDate: row.expiry_date,
+        })
+        if (key !== row.dedupe_key) {
+          await query('UPDATE software_assets SET dedupe_key = ? WHERE id = ?', [key, row.id])
+        }
+      }
+
+      await exec('CREATE UNIQUE INDEX IF NOT EXISTS software_assets_dedupe_unique ON software_assets (dedupe_key)')
+      await exec('CREATE INDEX IF NOT EXISTS software_assets_expiry ON software_assets (expiry_date)')
+      await exec('CREATE INDEX IF NOT EXISTS software_assets_vendor ON software_assets (vendor_id)')
+    },
+  },
+  {
+    // A PO number is not an identity: one PO legitimately carries several cost
+    // lines. Duplicate detection now hashes the whole business entry, so stored
+    // keys are recomputed once. Rows themselves are never changed, and a row
+    // whose recomputed key would collide keeps its previous key so the unique
+    // index and the data stay intact.
+    id: '016_budget_composite_dedupe',
+    async run() {
+      const rows = await query('SELECT * FROM assessments')
+      const seen = new Set()
+      for (const row of rows) {
+        if (!row.asset_id && !row.serial && !row.project_id && !row.memo) continue
+        const key = dedupeKeyFor({
+          assetId: row.asset_id,
+          serial: row.serial,
+          name: row.name,
+          category: row.category,
+          brand: row.brand,
+          model: row.model,
+          quantity: row.quantity,
+          employee: row.employee,
+          department: row.department,
+          location: row.location,
+          purchaseDate: row.purchase_date,
+          price: row.price,
+          currentValue: row.current_value,
+          warrantyStart: row.warranty_start,
+          warrantyEnd: row.warranty_end,
+          storage: row.storage,
+          storageType: row.storage_type,
+          ram: row.ram,
+          processor: row.processor,
+          os: row.os,
+          vendorName: row.vendor_name,
+          costType: row.cost_type,
+          projectId: row.project_id,
+          projectName: row.project_name,
+          memo: row.memo,
+          bau: row.bau,
+          remarks: row.remarks,
+          employeeGl: row.employee_gl,
+          costQ1: row.cost_q1,
+          costQ2: row.cost_q2,
+          costQ3: row.cost_q3,
+          costQ4: row.cost_q4,
+          totalBudgetFy: row.total_budget_fy,
+          spendFy: row.spend_fy,
+          savings: row.savings,
+          excess: row.excess,
+          po: row.po,
+          poDate: row.po_date,
+          pr: row.pr,
+          prDate: row.pr_date,
+        })
+        if (seen.has(key)) continue
+        seen.add(key)
+        if (key !== row.dedupe_key) {
+          await query('UPDATE assessments SET dedupe_key = ? WHERE id = ?', [key, row.id])
         }
       }
     },

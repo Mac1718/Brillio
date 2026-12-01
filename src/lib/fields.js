@@ -321,7 +321,17 @@ export const ASSET_FIELDS = [
     key: 'poDate',
     label: 'PO Date',
     type: 'date',
-    synonyms: ['po date', 'purchase order date', 'po dt', 'po raised date'],
+    synonyms: [
+      'po date',
+      'date of po',
+      'po dated',
+      'po issue date',
+      'po issued date',
+      'purchase order date',
+      'date of purchase order',
+      'po dt',
+      'po raised date',
+    ],
   },
   {
     key: 'pr',

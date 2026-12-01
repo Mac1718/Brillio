@@ -3,7 +3,8 @@ import {
   ChevronLeft, ChevronRight, ClipboardList, Columns3, Download, Pencil, Plus, Search, Trash2, UploadCloud, X,
 } from 'lucide-react'
 import BulkBar from '../components/BulkBar'
-import { downloadRecordPdf, downloadSelectionZip } from '../lib/downloads'
+import { downloadRecordPdf, downloadRecordExcel, downloadSelectionZip } from '../lib/downloads'
+import FormatPopover from '../components/FormatPopover'
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from '../components/ui'
 import { api, toQueryString } from '../lib/api'
 import { useConfirm } from '../components/ConfirmDialog'
@@ -543,6 +544,7 @@ export default function Assessments({ notify, refreshKey = 0, onChanged, navigat
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
+  const [popoverOpen, setPopoverOpen] = useState(null)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [bulk, setBulk] = useState({ busy: false, label: '' })
   const [columnModal, setColumnModal] = useState(false)
@@ -633,6 +635,15 @@ export default function Assessments({ notify, refreshKey = 0, onChanged, navigat
     try {
       const key = record.assetId || record.serial || record.id.slice(0, 8)
       await downloadRecordPdf('assessments', record.id, `Asset_${key}.pdf`)
+    } catch (err) {
+      notify?.(err.message)
+    }
+  }
+
+  const downloadExcelOne = async (record) => {
+    try {
+      const key = record.assetId || record.serial || record.id.slice(0, 8)
+      await downloadRecordExcel('assessments', record.id, `Asset_${key}.xlsx`)
     } catch (err) {
       notify?.(err.message)
     }
@@ -994,15 +1005,14 @@ export default function Assessments({ notify, refreshKey = 0, onChanged, navigat
                     ))}
                     <td>
                       <div className="flex justify-end gap-1">
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          onClick={() => downloadOne(record)}
-                          aria-label={`Download PDF for ${record.assetId || record.name || 'this assessment'}`}
-                          title="Download PDF"
-                        >
-                          <Download size={14} />
-                        </button>
+                        <FormatPopover
+                          open={popoverOpen === record.id}
+                          onOpen={() => setPopoverOpen(record.id)}
+                          onClose={() => setPopoverOpen(null)}
+                          onPdf={() => downloadOne(record)}
+                          onExcel={() => downloadExcelOne(record)}
+                          recordLabel={record.assetId || record.name || 'this assessment'}
+                        />
                         {isAdmin ? (
                           <>
                             <button type="button" className="icon-btn" onClick={() => setEditing(record)} aria-label="Edit assessment"><Pencil size={14} /></button>

@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Search, SlidersHorizontal, X } from 'lucide-react'
 import { Badge } from './ui'
 import { formatCurrency, formatDate } from '../lib/format'
-import { downloadRecordPdf } from '../lib/downloads'
+import { downloadRecordPdf, downloadRecordExcel } from '../lib/downloads'
 import { warrantyState } from '../lib/normalize'
 import { downloadAssets } from '../lib/exporter'
+import FormatPopover from './FormatPopover'
 import { hasField, unitsOf } from '../lib/analytics'
 
 const STATUS_TONE = { Available: 'green', Assigned: 'blue', Maintenance: 'amber', Damaged: 'red', Retired: 'neutral', Other: 'neutral' }
@@ -31,7 +32,7 @@ export default function InventoryTable({
   settings,
   onSelect,
   notify,
-  title = 'Asset inventory',
+  title = 'Budget records',
   subtitle,
   compact = false,
 }) {
@@ -44,6 +45,7 @@ export default function InventoryTable({
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(settings.pageSize || 10)
   const [showFilters, setShowFilters] = useState(!compact)
+  const [popoverOpen, setPopoverOpen] = useState(null)
   const showQuantity = hasField(dataset, 'quantity')
 
   const categories = useMemo(() => unique(assets, (a) => a.category), [assets])
@@ -115,8 +117,8 @@ export default function InventoryTable({
 
   const exportFiltered = () => {
     if (!filtered.length) return
-    downloadAssets(filtered, `it-assets-filtered-${new Date().toISOString().slice(0, 10)}.xlsx`)
-    notify?.(`Exported ${filtered.length} filtered assets`)
+    downloadAssets(filtered, `Budget-filtered-${new Date().toISOString().slice(0, 10)}.xlsx`)
+    notify?.(`Exported ${filtered.length} filtered budget records`)
   }
 
   const filterDefs = [
@@ -213,7 +215,7 @@ export default function InventoryTable({
             {pageRows.map((asset) => {
               const warranty = warrantyState(asset, settings.warrantyAlertDays)
               return (
-                <tr key={asset.uid} className="clickable" onClick={() => onSelect?.(asset)}>
+                <tr key={asset.uid} data-uid={String(asset.uid)} data-id={String(asset.id)} className="clickable" onClick={() => onSelect?.(asset)}>
                   <td>
                     <div className="max-w-[240px] truncate font-medium">{asset.name}</div>
                     <div className="mono max-w-[240px] truncate text-[10.5px] faint">
@@ -254,20 +256,22 @@ export default function InventoryTable({
                   </td>
                   <td className="text-right">
                     {asset.id ? (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="Download PDF"
-                        aria-label={`Download PDF for ${asset.name}`}
-                        onClick={(event) => {
-                          event.stopPropagation()
+                      <FormatPopover
+                        open={popoverOpen === asset.id}
+                        onOpen={() => setPopoverOpen(asset.id)}
+                        onClose={() => setPopoverOpen(null)}
+                        onPdf={() => {
                           downloadRecordPdf('assessments', asset.id, `Asset_${asset.assetId || 'record'}.pdf`).catch((err) =>
                             notify?.(err.message),
                           )
                         }}
-                      >
-                        <Download size={14} />
-                      </button>
+                        onExcel={() => {
+                          downloadRecordExcel('assessments', asset.id, `Budget_${asset.assetId || 'record'}.xlsx`).catch((err) =>
+                            notify?.(err.message),
+                          )
+                        }}
+                        recordLabel={asset.name}
+                      />
                     ) : null}
                   </td>
                 </tr>
@@ -276,7 +280,7 @@ export default function InventoryTable({
             {!pageRows.length ? (
               <tr>
                 <td colSpan={COLUMNS.length + (showQuantity ? 1 : 0) + 1} className="py-10 text-center">
-                  <p className="text-[13px] font-medium">No assets match these filters</p>
+                  <p className="text-[13px] font-medium">No budget records match these filters</p>
                   <button type="button" className="btn btn-sm mt-3" onClick={clearFilters}>
                     Reset filters
                   </button>

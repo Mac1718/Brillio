@@ -1,6 +1,6 @@
 import express from 'express'
 import { authenticate, requireWrite } from '../auth.js'
-import { tx } from '../db.js'
+import { query, tx } from '../db.js'
 import { HttpError } from '../lib/http.js'
 import {
   createCustomColumn,
@@ -45,9 +45,11 @@ router.post('/', requireWrite, async (req, res, next) => {
 
 router.patch('/:id', requireWrite, async (req, res, next) => {
   try {
-    const beforeRows = await listCustomColumns('assessments', { includeInactive: true })
-    const before = beforeRows.find((column) => column.id === req.params.id)
-    if (!before) throw new HttpError(404, 'Custom column not found')
+    // Columns belong to a module, so they are looked up by id rather than
+    // through one module's list: SAM columns are editable too.
+    const beforeRows = await query('SELECT * FROM custom_columns WHERE id = ?', [req.params.id])
+    if (!beforeRows.length) throw new HttpError(404, 'Custom column not found')
+    const before = shapeCustomColumn(beforeRows[0])
     const column = await updateCustomColumn(req.params.id, req.body, req.user)
     const changes = []
     if (before.label !== column.label) changes.push({ field: 'label', label: 'Column name', from: before.label, to: column.label })

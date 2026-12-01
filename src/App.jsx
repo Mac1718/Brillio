@@ -37,7 +37,7 @@ const TITLES = {
   audit: 'Audit Logs',
   assessments: 'Assessment Records',
   analytics: 'Quarterly & Yearly Analytics',
-  inventory: 'Asset Inventory',
+  inventory: 'Budget',
   hardware: 'Hardware Components',
   warranty: 'Warranty & Maintenance',
   departments: 'Department Analytics',
@@ -107,6 +107,19 @@ export default function App() {
   }, [page])
 
   useEffect(() => () => clearTimeout(toastTimer.current), [])
+
+  // Keep the internal page state in sync with the browser URL so direct
+  // links, bookmarks and the address bar always show the right module.
+  useEffect(() => {
+    const match = window.location.pathname.match(/^\/(\w+)(?:\/|$)/)
+    if (match) {
+      const target = match[1]
+      console.log('[App] URL sync:', window.location.pathname, '->', target)
+      if (target === 'upload') setPage('excel')
+      else if (target === 'records') setPage('assessments')
+      else if (['overview', 'capex', 'opex', 'excel', 'audit', 'assessments', 'analytics', 'vendors', 'sam', 'users', 'recycle', 'settings', 'inventory', 'hardware', 'warranty', 'departments', 'costs', 'reports'].includes(target)) setPage(target)
+    }
+  }, [])
 
   // Leaving an admin-only page (for example after a role change) clears it.
   useEffect(() => {
@@ -198,6 +211,27 @@ export default function App() {
         <Settings theme={theme} setTheme={setTheme} notify={notify} onCleared={refresh} />
       )
     }
+    // Budget and Hardware have their own empty states, so they must stay
+    // reachable on a fresh or cleared installation instead of being replaced
+    // by a generic notice.
+    if (page === 'inventory') {
+      return (
+        <InventoryPage
+          {...pageProps}
+          dataset={
+            dataset || {
+              fileName: 'No import yet',
+              sheetName: 'Budget',
+              headers: [],
+              mapping: {},
+              importedAt: new Date().toISOString(),
+              rows: [],
+            }
+          }
+        />
+      )
+    }
+    if (page === 'hardware') return <Hardware {...pageProps} />
     if (!hasData) {
       return (
         <div className="card p-6">
@@ -216,8 +250,6 @@ export default function App() {
         </div>
       )
     }
-    if (page === 'inventory') return <InventoryPage {...pageProps} />
-    if (page === 'hardware') return <Hardware {...pageProps} />
     if (page === 'warranty') return <Warranty {...pageProps} />
     if (page === 'departments') return <Departments {...pageProps} />
     if (page === 'costs') return <Costs {...pageProps} />

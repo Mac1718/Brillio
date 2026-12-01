@@ -1,4 +1,3 @@
-import crypto from 'node:crypto'
 import * as XLSX from 'xlsx'
 import { HttpError } from './http.js'
 import { isoDate, parseAssessmentDate } from './validate.js'
@@ -183,6 +182,35 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
     return !Object.values(mapping).includes(index)
   })
 
+  const mappedIndexes = new Set(Object.values(mapping))
+  const duplicateHeaders = new Set(duplicateColumns.map((entry) => entry.column))
+  const extraColumns = headers
+    .map((label, index) => ({ label, index }))
+    .filter(({ label, index }) => {
+      if (!label) return false
+      if (/^Column \d+$/.test(label)) return false
+      if (mappedIndexes.has(index)) return false
+      if (duplicateHeaders.has(label)) return false
+      return true
+    })
+
+  const inferCustomType = (values) => {
+    const filled = values.filter((value) => value != null && String(value).trim() !== '')
+    if (!filled.length) return 'text'
+    if (filled.every((value) => /^-?[\d,]+(\.\d+)?$/.test(String(value).trim()))) return 'number'
+    if (filled.every((value) => /^(true|false|yes|no|y|n|0|1)$/i.test(String(value).trim()))) return 'boolean'
+    if (filled.every((value) => parseAssessmentDate(value))) return 'date'
+    return 'text'
+  }
+
+  // Any heading outside the five standard SAM columns becomes an optional
+  // custom column, so extra sheet columns are kept instead of being dropped.
+  const customColumns = extraColumns.map((column) => ({
+    label: column.label,
+    index: column.index,
+    type: inferCustomType(rows.map((row) => row.cells[column.index])),
+  }))
+
   const seenInFile = new Set()
   const previewRows = []
   let invalid = 0
@@ -198,16 +226,24 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
     const { record, errors } = normalizeSoftware(input, { lenient: true })
     const list = Object.values(errors)
     const warn = []
-    if (!String(input.softwareStatus ?? '').trim()) warn.push('Software Status was blank; saved as “Active”')
-    if (!record.name) warn.push('Software Name was blank; stored as “Unnamed software”')
-    if (!record.purchasedDate) warn.push('Purchase Date was blank')
-    if (!record.expiryDate) warn.push('Expire Date was blank')
+    const blanks = []
+    if (!record.name) blanks.push('Software Name')
+    if (!record.vendorName) blanks.push('Software Vendor')
+    if (!record.softwareStatus) blanks.push('Software Status')
+    if (!record.purchasedDate) blanks.push('Purchase Date')
+    if (!record.expiryDate) blanks.push('Expire Date')
+    if (blanks.length) warn.push(`Blank: ${blanks.join(', ')} (stored as empty, shown as "-")`)
 
-    // A row with no name and no dates still needs a stable key, so its own
-    // cells identify it and re-uploading the same file skips the same row.
-    const key =
-      record.dedupeKey ||
-      crypto.createHash('sha256').update(JSON.stringify(row.cells.map((cell) => rawCell(cell) ?? ''))).digest('hex')
+    const custom = {}
+    customColumns.forEach((column) => {
+      const value = rawCell(row.cells[column.index])
+      if (value == null || String(value).trim() === '') return
+      custom[column.label] = value
+    })
+
+    // The key covers every identifying field, so an all-blank row still has a
+    // stable identity and re-uploading the same file skips the same row.
+    const key = record.dedupeKey
 
     let duplicate = null
     if (!list.length) {
@@ -228,6 +264,7 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
         expiryDate: record.expiryDate,
       },
       raw: rawRowFor(structure, row),
+      custom,
       dedupeKey: key,
       valid: !list.length,
       errors: list,
@@ -249,6 +286,7 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
     mappedColumns: detected.filter((column) => column.header).length,
     missingColumns,
     unrecognisedColumns,
+    customColumns: customColumns.map((column) => ({ label: column.label, type: column.type })),
     duplicateColumns: duplicateColumns.map((entry) => entry.column),
     rows: previewRows,
     truncated: beyondLimit,
@@ -259,6 +297,7 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
       valid: ready,
       invalid,
       duplicates,
+      warnings: previewRows.filter((row) => row.warnings.length > 0).length,
       invalidOrDuplicate: invalid + duplicates,
     },
   }
@@ -282,6 +321,7 @@ export function buildSamTemplate() {
     ['Expire Date', 'No', 'DD-MM-YYYY, YYYY-MM-DD or an Excel date cell'],
     [],
     ['No field is mandatory: leave any cell blank and the row is imported with the values it has.'],
+    ['Extra columns beyond these five are imported as optional SAM custom columns.'],
     ['Header matching ignores case and extra spaces. Existing records are never overwritten.'],
   ])
   guide['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 70 }]

@@ -55,11 +55,11 @@ export default function Reports({ assets, dataset, settings, tickets, notify, na
   const reportCards = [
     {
       icon: Table,
-      title: 'Asset Inventory',
+      title: 'Budget',
       description: `${assets.length} assets with every mapped field — ready for Excel.`,
       action: 'Download inventory',
       onClick: () => {
-        downloadAssets(assets, `it-asset-inventory-${new Date().toISOString().slice(0, 10)}.xlsx`)
+        downloadAssets(assets, `Budget-${new Date().toISOString().slice(0, 10)}.xlsx`)
         notify?.('Inventory workbook downloaded')
       },
     },

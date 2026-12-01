@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import multer from 'multer'
+import * as XLSX from 'xlsx'
 import { config } from '../config.js'
 import { one, query, tx } from '../db.js'
 import { authenticate, requireAdmin, requireWrite } from '../auth.js'
@@ -700,6 +701,194 @@ const sortableNumber = (value) => {
   return Number.isFinite(number) ? number : null
 }
 
+/* ------------------------------------------------------------------ *
+ * Budget Excel export
+ *
+ * Builds a workbook from the rows actually stored in the database, in the
+ * selected / filtered / all scope. Numbers and dates are written as native
+ * Excel values so they can be sorted and formatted in the spreadsheet; custom
+ * columns are included with their own headings, and empty cells stay empty.
+ * ------------------------------------------------------------------ */
+const EXPORT_COLUMNS = [
+  ['assetId', 'Asset ID', 'text'],
+  ['serial', 'Serial Number', 'text'],
+  ['name', 'Asset Name', 'text'],
+  ['category', 'Category', 'text'],
+  ['brand', 'Brand / Manufacturer', 'text'],
+  ['model', 'Model', 'text'],
+  ['quantity', 'Quantity', 'number'],
+  ['employee', 'Assigned To', 'text'],
+  ['department', 'Department', 'text'],
+  ['location', 'Location', 'text'],
+  ['assetStatus', 'Status', 'text'],
+  ['purchaseDate', 'Purchase Date', 'date'],
+  ['price', 'Purchase Price', 'number'],
+  ['currentValue', 'Current Value', 'number'],
+  ['warrantyStart', 'Warranty Start', 'date'],
+  ['warrantyEnd', 'Warranty Expiry', 'date'],
+  ['storage', 'Storage', 'text'],
+  ['storageType', 'Storage Type', 'text'],
+  ['ram', 'RAM', 'text'],
+  ['processor', 'Processor', 'text'],
+  ['os', 'Operating System', 'text'],
+  ['vendorName', 'Vendor', 'text'],
+  ['costType', 'Cost Type', 'text'],
+  ['projectId', 'Project ID', 'text'],
+  ['projectName', 'Project Name', 'text'],
+  ['memo', 'Memo Header / Description', 'text'],
+  ['bau', 'BAU', 'text'],
+  ['po', 'PO', 'text'],
+  ['poDate', 'PO Date', 'date'],
+  ['pr', 'PR', 'text'],
+  ['prDate', 'PR Date', 'date'],
+  ['costQ1', 'Cost Q1', 'number'],
+  ['costQ2', 'Cost Q2', 'number'],
+  ['costQ3', 'Cost Q3', 'number'],
+  ['costQ4', 'Cost Q4', 'number'],
+  ['totalBudgetFy', 'Total Budget FY', 'number'],
+  ['spendFy', 'Spend FY', 'number'],
+  ['savings', 'Savings', 'number'],
+  ['excess', 'Excess', 'number'],
+  ['assessmentStatus', 'Assessment Status', 'text'],
+  ['employeeGl', 'Employee ID / GL', 'text'],
+  ['notes', 'Notes', 'text'],
+  ['remarks', 'Remarks', 'text'],
+]
+
+/**
+ * YYYY-MM-DD -> Excel date serial. The serial is computed from the calendar
+ * date alone (not from a JS Date and the server's timezone), so the workbook
+ * shows exactly the stored day on every machine.
+ */
+function excelDateSerial(value) {
+  const match = String(value ?? '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return null
+  const utc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  if (!Number.isFinite(utc)) return null
+  return Math.round((utc - Date.UTC(1899, 11, 30)) / 86400000)
+}
+
+function excelNumber(value) {
+  if (value == null || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+function excelValue(value, type) {
+  if (value == null || value === '') return null
+  if (type === 'date') return excelDateSerial(value)
+  if (type === 'number') return excelNumber(value)
+  return String(value)
+}
+
+router.get('/export', async (req, res, next) => {
+  try {
+    const scope = ['all', 'filtered', 'selected'].includes(String(req.query.scope)) ? String(req.query.scope) : 'all'
+    const search = String(req.query.search || '').trim().toLowerCase()
+
+    let ids = null
+    if (scope === 'selected') {
+      const raw = String(req.query.ids || '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+      ids = [...new Set(raw)]
+      if (!ids.length) throw new HttpError(422, 'Select at least one record to export')
+      if (ids.length > 1000) throw new HttpError(422, 'Export at most 1000 records at a time')
+    }
+
+    const rows = ids
+      ? await query(`${BASE_SELECT} WHERE a.id IN (${ids.map(() => '?').join(', ')}) ORDER BY a.created_at ASC`, ids)
+      : await query(`${BASE_SELECT} ORDER BY a.created_at ASC, a.id ASC`)
+    if (!rows.length) throw new HttpError(404, 'There are no records to export')
+
+    const recordIds = rows.map((row) => row.id)
+    const [customColumns, customValues, periodValues] = await Promise.all([
+      listCustomColumns('assessments'),
+      customValuesForRecords(recordIds),
+      periodsForRecords(recordIds),
+    ])
+    const periodColumns = buildPeriodColumns(Object.values(periodValues).flat()).columns
+
+    const seenLabels = new Set()
+    const headers = []
+    const addHeader = (label) => {
+      const normalized = normalizeHeader(label)
+      if (!normalized || seenLabels.has(normalized)) return false
+      seenLabels.add(normalized)
+      headers.push(label)
+      return true
+    }
+
+    const standardKeys = []
+    for (const [key, label, type] of EXPORT_COLUMNS) {
+      if (addHeader(label)) standardKeys.push({ key, label, type })
+    }
+
+    const customUsed = customColumns.filter((column) => addHeader(column.label))
+    const periodUsed = periodColumns.filter((column) => {
+      const hasValue = recordIds.some((id) =>
+        (periodValues[id] || []).some((period) => periodKeyOf(period) === column.key && period.amount != null),
+      )
+      return hasValue && addHeader(column.label)
+    })
+
+    let data = rows.map((row) => {
+      const item = shape(row)
+      const record = {}
+      for (const { key, label, type } of standardKeys) record[label] = excelValue(item[key], type)
+      for (const column of customUsed) {
+        const numeric = ['number', 'currency', 'percentage'].includes(column.type)
+        record[column.label] = excelValue(customValues[item.id]?.[column.key], numeric ? 'number' : column.type)
+      }
+      for (const column of periodUsed) {
+        const period = (periodValues[item.id] || []).find((entry) => periodKeyOf(entry) === column.key)
+        record[column.label] = excelValue(period?.amount, 'number')
+      }
+      return record
+    })
+
+    if (scope === 'filtered' && search) {
+      data = data.filter((record) =>
+        Object.values(record).some((value) => {
+          if (value == null || value instanceof Date) return false
+          return String(value).toLowerCase().includes(search)
+        }),
+      )
+      if (!data.length) throw new HttpError(404, 'No records match the current search')
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet(data, { header: headers })
+
+    // Date cells are written as date serials with a date number format, which
+    // Excel treats as real dates (sortable, filterable) rather than text.
+    const dateLabels = new Set(standardKeys.filter((entry) => entry.type === 'date').map((entry) => entry.label))
+    const range = XLSX.utils.decode_range(worksheet['!ref'])
+    for (let row = 1; row <= range.e.r; row += 1) {
+      for (let column = 0; column <= range.e.c; column += 1) {
+        if (!dateLabels.has(headers[column])) continue
+        const address = XLSX.utils.encode_cell({ r: row, c: column })
+        const cell = worksheet[address]
+        if (cell) cell.z = 'yyyy-mm-dd'
+      }
+    }
+
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Budget')
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
+
+    const filename = `Budget-${new Date().toISOString().slice(0, 10)}.xlsx`
+    res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.set('Cache-Control', 'private, no-store')
+    res.set('Content-Disposition', `attachment; filename="${filename}"`)
+    res.set('X-Record-Count', String(data.length))
+    res.set('Content-Length', String(buffer.length))
+    res.send(buffer)
+  } catch (error) {
+    next(error)
+  }
+})
+
 /**
  * GET /api/assessments/source
  *
@@ -978,6 +1167,32 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
         ...normalisePeriods([req.body.period], { defaultYear: mergedYear }),
       ]
       periodsOverride = nextPeriods
+    } else if (mergedYear) {
+      // Cost Q1–Q4 are the legacy columns for the record year's actual
+      // quarters. The register reads the year-wise period store, so a change
+      // to any of those four fields must update the matching period too,
+      // otherwise the row shows a stale quarter value.
+      const legacy = [
+        ['costQ1', 'Q1'],
+        ['costQ2', 'Q2'],
+        ['costQ3', 'Q3'],
+        ['costQ4', 'Q4'],
+      ].filter(([key]) => Object.prototype.hasOwnProperty.call(req.body, key))
+      if (legacy.length) {
+        const updates = legacy.map(([key, quarter]) => ({
+          kind: 'quarter',
+          year: mergedYear,
+          quarter,
+          valueType: 'actual',
+          amount: req.body[key],
+        }))
+        const cleared = new Set(updates.map((period) => periodKeyOf(period)))
+        nextPeriods = [
+          ...currentPeriods.filter((period) => !cleared.has(periodKeyOf(period))),
+          ...normalisePeriods(updates, { defaultYear: mergedYear }),
+        ]
+        periodsOverride = nextPeriods
+      }
     }
 
     const { record, errors } = normalizeAssessment(merged, {
@@ -987,7 +1202,7 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
     if (errors.length) return res.status(422).json({ error: errors[0], errors })
 
     const clash = await one('SELECT id FROM assessments WHERE dedupe_key = ? AND id <> ?', [record.dedupeKey, existing.id])
-    if (clash) return res.status(409).json({ error: 'Another assessment already exists for this asset or project with this PO Date' })
+          if (clash) return res.status(409).json({ error: 'Another assessment already exists for this asset or project with this PO Number, PO Date, vendor and cost type' })
 
     const vendor = record.vendorName
       ? await one('SELECT id FROM vendors WHERE name_normalized = ?', [normalizeVendorName(record.vendorName)])
@@ -1060,6 +1275,101 @@ router.get('/:id/pdf', async (req, res, next) => {
     next(error)
   }
 })
+
+// Individual record Excel export. A single stored assessment, built on the
+// server from the database so the file always reflects the current record
+// (including inline edits and custom columns) rather than a browser row.
+//
+// Every cell is written as a literal value — numbers as native numbers, dates
+// as date serials with a yyyy-mm-dd format, text as strings. No formula cells
+// are generated, so untrusted text fields cannot inject spreadsheet formulas.
+router.get('/:id/excel', async (req, res, next) => {
+  try {
+    const row = await one(`${BASE_SELECT} WHERE a.id = ?`, [req.params.id])
+    if (!row) return res.status(404).json({ error: 'Assessment not found' })
+    const record = shape(row)
+
+    const customColumns = await listCustomColumns('assessments')
+    const customValues = await customValuesForRecord(record.id)
+
+    const seenLabels = new Set()
+    const headers = []
+    const addHeader = (label) => {
+      const normalized = normalizeHeader(label)
+      if (!normalized || seenLabels.has(normalized)) return false
+      seenLabels.add(normalized)
+      headers.push(label)
+      return true
+    }
+
+    const columns = []
+    for (const [key, label, type] of EXPORT_COLUMNS) {
+      if (addHeader(label)) columns.push({ key, label, type })
+    }
+    // Custom columns, if any, appended after the standard fields so they never
+    // collide with a standard heading the register already owns.
+    for (const column of customColumns) {
+      if (addHeader(column.label)) {
+        columns.push({ key: column.key, label: column.label, type: column.type })
+      }
+    }
+
+    const rowValues = {}
+    for (const { key, label, type } of columns) {
+      if (key === 'vendorName') {
+        rowValues[label] = excelValue(record.vendorName, 'text')
+      } else {
+        rowValues[label] = excelValue(record[key], type)
+      }
+    }
+    for (const column of customColumns) {
+      const label = column.label
+      if (!headers.includes(label)) continue
+      const numeric = ['number', 'currency', 'percentage'].includes(column.type)
+      rowValues[label] = excelValue(customValues[column.key], numeric ? 'number' : column.type)
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet([rowValues], { header: headers })
+
+    // Date cells are written as date serials with a date number format, which
+    // Excel treats as real dates rather than text.
+    const dateLabels = new Set(columns.filter((entry) => entry.type === 'date').map((entry) => entry.label))
+    const range = XLSX.utils.decode_range(worksheet['!ref'])
+    for (let rowIndex = 1; rowIndex <= range.e.r; rowIndex += 1) {
+      for (let columnIndex = 0; columnIndex <= range.e.c; columnIndex += 1) {
+        if (!dateLabels.has(headers[columnIndex])) continue
+        const address = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })
+        const cell = worksheet[address]
+        if (cell) cell.z = 'yyyy-mm-dd'
+      }
+    }
+
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Budget')
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
+
+    const key = record.assetId || record.serial || record.projectId || record.id.slice(0, 8)
+    const filename = `Budget_${safeName(key, 'Record')}.xlsx`
+    res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.set('Cache-Control', 'private, no-store')
+    res.set('Content-Disposition', `attachment; filename="${filename}"`)
+    res.set('X-Record-Count', '1')
+    res.set('Content-Length', String(buffer.length))
+    res.send(buffer)
+  } catch (error) {
+    next(error)
+  }
+})
+
+function safeName(value, fallback = 'Record') {
+  const cleaned = String(value ?? '')
+    .normalize('NFC')
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+  return (cleaned || fallback).slice(0, 90)
+}
 
 // Bulk removal uses the same recycle bin as a single delete, so every selected
 // record stays recoverable for the full 72 hours.

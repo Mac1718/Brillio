@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowDownUp, Boxes, CalendarClock, Download, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
+import { ArrowDownUp, Boxes, CalendarClock, Columns3, Download, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
 import BulkBar from '../components/BulkBar'
-import { downloadRecordPdf, downloadSelectionZip } from '../lib/downloads'
+import { downloadRecordPdf, downloadRecordExcel } from '../lib/downloads'
+import FormatPopover from '../components/FormatPopover'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
 import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
 import SamImportPanel from '../components/SamImportPanel'
@@ -12,10 +13,31 @@ import { useAuth } from '../auth/AuthContext'
 const EMPTY = {
   name: '',
   vendorName: '',
-  softwareStatus: 'Active',
+  softwareStatus: '',
   purchasedDate: '',
   expiryDate: '',
 }
+
+// Every SAM value is optional, so an empty value is displayed as a dash. The
+// dash is display-only: the API stores NULL and never receives this value.
+const show = (value) => {
+  if (value == null) return '-'
+  const text = String(value).trim()
+  return text === '' ? '-' : text
+}
+
+const showCustom = (value, column) => {
+  if (value == null || String(value).trim() === '') return '-'
+  if (column?.type === 'boolean') {
+    const text = String(value).trim().toLowerCase()
+    if (['1', 'true', 'yes'].includes(text)) return 'Yes'
+    if (['0', 'false', 'no'].includes(text)) return 'No'
+  }
+  return String(value)
+}
+
+const filledCustom = (columns = [], custom = {}) =>
+  Object.fromEntries(columns.map((column) => [column.key, custom?.[column.key] == null ? '' : String(custom[column.key])]))
 
 const STATUSES = ['Active', 'Inactive', 'Suspended', 'Retired']
 
@@ -44,7 +66,7 @@ const filled = (record) =>
   )
 
 const daysLabel = (days) => {
-  if (days == null) return '—'
+  if (days == null) return '-'
   if (days === 0) return 'Expires today'
   if (days > 0) return `${days} day${days === 1 ? '' : 's'} left`
   return `${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} ago`
@@ -68,8 +90,9 @@ const downloadTemplate = async (notify) => {
   }
 }
 
-function SoftwareForm({ initial, statuses, onClose, onSaved, notify }) {
+function SoftwareForm({ initial, statuses, columns = [], onClose, onSaved, notify }) {
   const [form, setForm] = useState(filled(initial))
+  const [custom, setCustom] = useState(() => filledCustom(columns, initial?.custom))
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -81,13 +104,47 @@ function SoftwareForm({ initial, statuses, onClose, onSaved, notify }) {
     setFormError('')
   }
 
+  const setCustomValue = (key) => (event) => {
+    setCustom((prev) => ({ ...prev, [key]: event.target.value }))
+    setFormError('')
+  }
+
+  const customInput = (column) => {
+    const value = custom[column.key] ?? ''
+    if (column.type === 'boolean') {
+      return (
+        <select className="input" value={value} onChange={setCustomValue(column.key)}>
+          <option value="">-</option>
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>
+      )
+    }
+    if (column.type === 'date') {
+      return <input className="input" type="date" value={value} onChange={setCustomValue(column.key)} />
+    }
+    if (column.type === 'number' || column.type === 'currency' || column.type === 'percentage') {
+      return <input className="input" type="number" step="any" value={value} onChange={setCustomValue(column.key)} />
+    }
+    if (column.type === 'dropdown') {
+      return (
+        <select className="input" value={value} onChange={setCustomValue(column.key)}>
+          <option value="">-</option>
+          {(column.options || []).map((option) => <option key={option} value={option}>{option}</option>)}
+        </select>
+      )
+    }
+    return <input className="input" value={value} onChange={setCustomValue(column.key)} />
+  }
+
   const submit = async (event) => {
     event.preventDefault()
     setBusy(true)
     setFormError('')
+    const payload = { ...form, custom }
     try {
-      if (isEdit) await api.patch(`/software/${initial.id}`, form)
-      else await api.post('/software', form)
+      if (isEdit) await api.patch(`/software/${initial.id}`, payload)
+      else await api.post('/software', payload)
       notify?.(isEdit ? 'Software record updated' : 'Software record added')
       onSaved()
     } catch (error) {
@@ -104,7 +161,7 @@ function SoftwareForm({ initial, statuses, onClose, onSaved, notify }) {
         <div className="modal-head">
           <div>
             <h3>{isEdit ? 'Edit Software Record' : 'Add Software Record'}</h3>
-            <p className="text-[11.5px] faint">Software name, purchase date and expire date are required.</p>
+            <p className="text-[11.5px] faint">Every field is optional — leave anything blank and it is stored as an empty value.</p>
           </div>
           <button type="button" className="btn btn-sm" onClick={onClose}>Close</button>
         </div>
@@ -112,9 +169,8 @@ function SoftwareForm({ initial, statuses, onClose, onSaved, notify }) {
         <form onSubmit={submit} className="modal-body" noValidate>
           <div className="form-grid">
             <label className="field span-2">
-              <span className="field-label">Software name *</span>
+              <span className="field-label">Software name</span>
               <input className="input" value={form.name} onChange={set('name')} placeholder="Microsoft 365 Business" />
-              {errors.name ? <span className="field-error">{errors.name}</span> : null}
             </label>
             <label className="field">
               <span className="field-label">Software vendor</span>
@@ -128,16 +184,27 @@ function SoftwareForm({ initial, statuses, onClose, onSaved, notify }) {
               </datalist>
             </label>
             <label className="field">
-              <span className="field-label">Purchase date *</span>
+              <span className="field-label">Purchase date</span>
               <input className="input" type="date" value={form.purchasedDate} onChange={set('purchasedDate')} />
               {errors.purchasedDate ? <span className="field-error">{errors.purchasedDate}</span> : null}
             </label>
             <label className="field">
-              <span className="field-label">Expire date *</span>
+              <span className="field-label">Expire date</span>
               <input className="input" type="date" value={form.expiryDate} onChange={set('expiryDate')} />
               {errors.expiryDate ? <span className="field-error">{errors.expiryDate}</span> : null}
             </label>
           </div>
+
+          {columns.length ? (
+            <div className="form-grid">
+              {columns.map((column) => (
+                <label key={column.id} className="field">
+                  <span className="field-label">{column.label}</span>
+                  {customInput(column)}
+                </label>
+              ))}
+            </div>
+          ) : null}
 
           {formError ? <div className="auth-error">{formError}</div> : null}
 
@@ -153,6 +220,80 @@ function SoftwareForm({ initial, statuses, onClose, onSaved, notify }) {
   )
 }
 
+function CustomColumnForm({ onClose, onSaved, notify }) {
+  const [form, setForm] = useState({ label: '', type: 'text' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async (event) => {
+    event.preventDefault()
+    if (!form.label.trim()) {
+      setError('Enter a column name')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await api.post('/custom-fields', { module: 'software', label: form.label.trim(), type: form.type })
+      notify?.(`Column “${form.label.trim()}” added to SAM`)
+      onSaved()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Add SAM custom column">
+      <div className="modal">
+        <div className="modal-head">
+          <div>
+            <h3>Add a custom column</h3>
+            <p className="text-[11.5px] faint">
+              Custom columns are optional everywhere and appear in the SAM table, form, Excel import and PDF export.
+            </p>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={onClose}>Close</button>
+        </div>
+        <form onSubmit={submit} className="modal-body" noValidate>
+          <div className="form-grid">
+            <label className="field">
+              <span className="field-label">Column name</span>
+              <input
+                className="input"
+                value={form.label}
+                onChange={(event) => setForm((prev) => ({ ...prev, label: event.target.value }))}
+                placeholder="Cost center"
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Type</span>
+              <select
+                className="input"
+                value={form.type}
+                onChange={(event) => setForm((prev) => ({ ...prev, type: event.target.value }))}
+              >
+                <option value="text">Text</option>
+                <option value="number">Number</option>
+                <option value="date">Date</option>
+                <option value="boolean">Boolean</option>
+              </select>
+            </label>
+          </div>
+          {error ? <div className="auth-error">{error}</div> : null}
+          <div className="modal-actions">
+            <button type="button" className="btn" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Add column'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
 export default function Sam({ notify, refreshKey = 0 }) {
   const { isAdmin } = useAuth()
   const [items, setItems] = useState([])
@@ -160,10 +301,13 @@ export default function Sam({ notify, refreshKey = 0 }) {
   const [byVendor, setByVendor] = useState([])
   const [expiryTrend, setExpiryTrend] = useState([])
   const [statuses, setStatuses] = useState(STATUSES)
+  const [columns, setColumns] = useState([])
+  const [columnForm, setColumnForm] = useState(false)
   const [filters, setFilters] = useState({ search: '', softwareStatus: '', sort: 'expiry-asc' })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
+  const [popoverOpen, setPopoverOpen] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [bulk, setBulk] = useState({ busy: false, label: '' })
@@ -172,8 +316,12 @@ export default function Sam({ notify, refreshKey = 0 }) {
     setLoading(true)
     setError('')
     try {
-      const data = await api.get(`/software${toQueryString(filters)}`)
+      const [data, fieldData] = await Promise.all([
+        api.get(`/software${toQueryString(filters)}`),
+        api.get('/custom-fields?module=software'),
+      ])
       setItems(data.items)
+      setColumns(fieldData.items || [])
       setSummary(data.summary)
       setByVendor(data.byVendor || [])
       setExpiryTrend(data.expiryTrend || [])
@@ -189,6 +337,17 @@ export default function Sam({ notify, refreshKey = 0 }) {
     const timer = setTimeout(load, 180)
     return () => clearTimeout(timer)
   }, [load, refreshKey])
+
+  useEffect(() => {
+    // Keep the page from scrolling behind SAM modals and the import panel.
+    console.log('[SAM] body-modal-open check:', { editing, columnForm, uploading })
+    if (editing || columnForm || uploading) {
+      document.body.classList.add('body-modal-open')
+    } else {
+      document.body.classList.remove('body-modal-open')
+    }
+    return () => document.body.classList.remove('body-modal-open')
+  }, [editing, columnForm, uploading])
 
   const update = (key) => (event) => setFilters((prev) => ({ ...prev, [key]: event.target.value }))
 
@@ -214,6 +373,14 @@ export default function Sam({ notify, refreshKey = 0 }) {
   const downloadOne = async (item) => {
     try {
       await downloadRecordPdf('software', item.id, `Software_${item.name || 'Record'}.pdf`)
+    } catch (err) {
+      notify?.(err.message)
+    }
+  }
+
+  const downloadExcelOne = async (item) => {
+    try {
+      await downloadRecordExcel('software', item.id, `Software_${item.name || 'Record'}.xlsx`)
     } catch (err) {
       notify?.(err.message)
     }
@@ -290,7 +457,10 @@ export default function Sam({ notify, refreshKey = 0 }) {
               <button type="button" className="btn" onClick={() => downloadTemplate(notify)}>
                 <Download size={15} /> Download Template
               </button>
-              <button type="button" className="btn" onClick={() => setUploading(true)}>
+              <button type="button" className="btn" onClick={() => setColumnForm(true)}>
+                <Columns3 size={15} /> Columns
+              </button>
+              <button type="button" className="btn" onClick={() => { console.log('[SAM] open import'); setUploading(true) }}>
                 <UploadCloud size={15} /> Upload Excel
               </button>
               <button type="button" className="btn btn-primary" onClick={() => setEditing({ ...EMPTY })}>
@@ -405,6 +575,7 @@ export default function Sam({ notify, refreshKey = 0 }) {
                   <th>Software Status</th>
                   <th>Purchase Date</th>
                   <th>Expire Date</th>
+                  {columns.map((column) => <th key={column.id}>{column.label}</th>)}
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
@@ -431,14 +602,14 @@ export default function Sam({ notify, refreshKey = 0 }) {
                         />
                       </td>
                       <td className="font-medium">
-                        {item.name}
+                        <span title={item.name || undefined}>{show(item.name)}</span>
                         {item.source === 'excel' ? <span className="ml-1.5 text-[10px] faint">Excel</span> : null}
                       </td>
-                      <td>{item.vendorName || '—'}</td>
+                      <td>{show(item.vendorName)}</td>
                       <td>
                         <div className="flex items-center gap-1.5">
                           <span className={`sam-dot sam-dot-${expiryMeta.tone}`} aria-hidden="true" />
-                          <span>{item.softwareStatus || '—'}</span>
+                          <span>{show(item.softwareStatus)}</span>
                         </div>
                         {item.statusConflict ? (
                           <div className="mt-0.5 max-w-[240px] whitespace-normal text-[10.5px]" style={{ color: 'var(--amber)' }}>
@@ -446,24 +617,28 @@ export default function Sam({ notify, refreshKey = 0 }) {
                           </div>
                         ) : null}
                       </td>
-                      <td className="mono">{item.purchasedDate || '—'}</td>
+                      <td className="mono">{show(item.purchasedDate)}</td>
                       <td className="mono">
                         <div style={{ color: item.expiryState === 'expired' ? 'var(--red)' : item.expiryState === 'expiring30' ? 'var(--amber)' : undefined }}>
-                          {item.expiryDate || '—'}
+                          {show(item.expiryDate)}
                         </div>
                         <div className="text-[10.5px] faint">{daysLabel(item.daysRemaining)}</div>
                       </td>
+                      {columns.map((column) => (
+                        <td key={column.id} className="max-w-[180px] truncate" title={showCustom(item.custom?.[column.key], column)}>
+                          {showCustom(item.custom?.[column.key], column)}
+                        </td>
+                      ))}
                       <td>
                         <div className="flex justify-end gap-1">
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            onClick={() => downloadOne(item)}
-                            aria-label={`Download PDF for ${item.name}`}
-                            title="Download PDF"
-                          >
-                            <Download size={14} />
-                          </button>
+                          <FormatPopover
+                            open={popoverOpen === item.id}
+                            onOpen={() => setPopoverOpen(item.id)}
+                            onClose={() => setPopoverOpen(null)}
+                            onPdf={() => downloadOne(item)}
+                            onExcel={() => downloadExcelOne(item)}
+                            recordLabel={item.name}
+                          />
                           {isAdmin ? (
                             <>
                               <button type="button" className="icon-btn" onClick={() => setEditing(item)} aria-label={`Edit ${item.name}`}><Pencil size={14} /></button>
@@ -495,6 +670,7 @@ export default function Sam({ notify, refreshKey = 0 }) {
         <SoftwareForm
           initial={editing}
           statuses={statuses}
+          columns={columns}
           notify={notify}
           onClose={() => setEditing(null)}
           onSaved={() => {
@@ -510,6 +686,17 @@ export default function Sam({ notify, refreshKey = 0 }) {
           onClose={() => setUploading(false)}
           onImported={() => {
             setUploading(false)
+            load()
+          }}
+        />
+      ) : null}
+
+      {columnForm ? (
+        <CustomColumnForm
+          notify={notify}
+          onClose={() => setColumnForm(false)}
+          onSaved={() => {
+            setColumnForm(false)
             load()
           }}
         />

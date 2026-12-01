@@ -5,6 +5,7 @@ import { tx } from '../db.js'
 import { config } from '../config.js'
 import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
+import { writeAudit } from '../lib/audit.js'
 
 const router = express.Router()
 router.use(authenticate, requireAdmin)
@@ -39,6 +40,16 @@ router.post('/clear-data', async (req, res, next) => {
       await scoped.query('DELETE FROM software_assets')
       await scoped.query('DELETE FROM assessments')
       await scoped.query('DELETE FROM vendors')
+      // A destructive operation must be traceable even though it removes rows:
+      // the audit entry survives because it holds no foreign key.
+      await writeAudit(scoped, {
+        module: 'admin',
+        recordId: null,
+        action: 'clear-data',
+        label: `Cleared ${removed.assessments} assessment(s), ${removed.vendors} vendor(s), ${removed.software} software record(s), ${removed.imports} import(s)`,
+        user: req.user,
+        changes: Object.entries(removed).map(([field, total]) => ({ field, label: field, from: total, to: 0 })),
+      })
       return { counts: removed, storedFiles: files }
     })
 

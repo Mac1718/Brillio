@@ -54,7 +54,7 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
       {!hasField(dataset, 'category') ? (
         <div className="mt-4">
           <MissingNotice tone="warn">
-            No asset category column was mapped, so device-type breakdowns are unavailable. Re-map columns on the Excel Upload page to unlock them.
+            No asset category column was mapped, so device-type breakdowns are unavailable. Re-map columns in Excel Center to enable them.
           </MissingNotice>
         </div>
       ) : null}
@@ -271,7 +271,7 @@ function Onboarding({ navigate, settings }) {
                 ['Distribution charts', 'Category, department, brand, allocation'],
                 ['Financial analysis', 'Purchase trend, cost by category and department'],
                 ['Warranty tracker', 'Active, expiring, expired coverage'],
-                ['Asset inventory', 'Search, filters, sorting, Excel export'],
+                ['Budget', 'Search, filters, sorting, Excel export'],
                 ['Reports', 'Summary workbook and printable output'],
               ].map(([title, sub]) => (
                 <div key={title} className="flex items-center justify-between gap-3 rounded-[9px] border px-3 py-2" style={{ background: 'var(--panel)' }}>

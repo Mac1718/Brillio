@@ -1,0 +1,238 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { X } from 'lucide-react'
+import { api } from '../lib/api'
+import { formatCurrency } from '../lib/format'
+
+/**
+ * Budget edit form.
+ *
+ * The Budget register is the Asset Inventory Excel structure, so this form is
+ * limited to those 21 standard fields. Asset, assignment, warranty, software
+ * and user fields belong to other modules and are intentionally absent: the
+ * PATCH endpoint keeps any field the request omits, so leaving them out can
+ * never overwrite another module's data.
+ */
+const SELECTS = {
+  costType: ['', 'CAPEX', 'OPEX'],
+}
+
+const SECTIONS = [
+  {
+    title: 'Project details',
+    fields: [
+      ['department', 'Department', 'text'],
+      ['costType', 'Cost Type', 'select'],
+      ['projectId', 'Project ID', 'text'],
+      ['projectName', 'Project Name', 'text'],
+      ['category', 'Category', 'text'],
+      ['memo', 'Memo', 'text'],
+      ['bau', 'BAU', 'text'],
+      ['vendorName', 'Vendor Name', 'text'],
+      ['remarks', 'Remarks', 'text'],
+    ],
+  },
+  {
+    title: 'Financials (₹)',
+    fields: [
+      ['costQ1', 'Cost Q1', 'currency'],
+      ['costQ2', 'Cost Q2', 'currency'],
+      ['costQ3', 'Cost Q3', 'currency'],
+      ['costQ4', 'Cost Q4', 'currency'],
+      ['totalBudgetFy', 'Total Budget FY', 'currency'],
+      ['spendFy', 'Spend FY', 'currency'],
+      ['savings', 'Savings', 'currency'],
+      ['excess', 'Excess', 'currency'],
+    ],
+  },
+  {
+    title: 'Purchase references',
+    fields: [
+      ['po', 'PO', 'text'],
+      ['poDate', 'PO Date', 'date'],
+      ['pr', 'PR', 'text'],
+      ['prDate', 'PR Date', 'date'],
+    ],
+  },
+]
+
+const ALL_KEYS = SECTIONS.flatMap((section) => section.fields.map(([key]) => key))
+const DATE_KEYS = new Set(SECTIONS.flatMap((section) => section.fields.filter(([, , type]) => type === 'date').map(([key]) => key)))
+const STANDARD_LABELS = new Set(SECTIONS.flatMap((section) => section.fields.map(([, label]) => label.toLowerCase())))
+
+const emptyForm = () => Object.fromEntries(ALL_KEYS.map((key) => [key, '']))
+
+function formFrom(record) {
+  const form = emptyForm()
+  for (const key of ALL_KEYS) {
+    const value = record[key]
+    form[key] = value == null ? '' : DATE_KEYS.has(key) ? String(value).slice(0, 10) : String(value)
+  }
+  return form
+}
+
+/**
+ * Full edit form for one Budget record. Loads the stored row (so an Excel
+ * import is corrected in place, without re-uploading the workbook), validates
+ * through the same PATCH endpoint the register uses and reloads the table.
+ */
+export default function AssessmentEditor({ recordId, record: provided = null, columns = [], notify, onClose, onSaved }) {
+  const [record, setRecord] = useState(provided)
+  const [form, setForm] = useState(() => (provided ? formFrom(provided) : emptyForm()))
+  const [custom, setCustom] = useState(() => ({ ...(provided?.custom || {}) }))
+  const [loading, setLoading] = useState(!provided)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const customColumns = useMemo(
+    () => columns.filter((column) => !STANDARD_LABELS.has(String(column.label || '').trim().toLowerCase())),
+    [columns],
+  )
+
+  const load = useCallback(async () => {
+    if (provided) return
+    setLoading(true)
+    try {
+      const data = await api.get(`/assessments/${recordId}`)
+      setRecord(data.item)
+      setForm(formFrom(data.item))
+      setCustom({ ...(data.item.custom || {}) })
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [provided, recordId])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const set = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }))
+  const setCustomValue = (key) => (event) => setCustom((prev) => ({ ...prev, [key]: event.target.value }))
+
+  const submit = async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      // Only the Budget keys are sent, so unrelated module columns keep their
+      // stored values. A blank optional field is sent as null to clear it.
+      const payload = { ...form, custom }
+      for (const key of Object.keys(payload)) {
+        if (key !== 'custom' && payload[key] === '') payload[key] = null
+      }
+      await api.patch(`/assessments/${recordId}`, payload)
+      notify?.('Record updated')
+      onSaved?.()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Edit budget record">
+      <div className="modal modal-lg">
+        <div className="modal-head">
+          <div>
+            <h2 className="card-title">Edit record</h2>
+            <p className="card-subtitle">
+              Budget fields only. Changes are saved to the database and appear in the register and future Excel exports.
+            </p>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button>
+        </div>
+
+        {loading ? (
+          <div className="modal-body text-[12.5px] faint">Loading record…</div>
+        ) : (
+          <form onSubmit={submit} noValidate>
+            <div className="modal-body">
+              {error ? (
+                <div className="mb-3 rounded-[8px] px-3 py-2 text-[12px]" style={{ background: 'var(--red-soft)', color: 'var(--red)' }} role="alert">
+                  {error}
+                </div>
+              ) : null}
+
+              {SECTIONS.map((section) => (
+                <div key={section.title}>
+                  <div className="form-section-title">{section.title}</div>
+                  <div className="form-grid">
+                    {section.fields.map(([key, label, type]) => (
+                      <label key={key} className="field">
+                        <span className="field-label">{label}</span>
+                        {type === 'select' ? (
+                          <select className="input" value={form[key]} onChange={set(key)}>
+                            {SELECTS[key].map((option) => (
+                              <option key={option || 'none'} value={option}>{option || '—'}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            className="input"
+                            type={type === 'date' ? 'date' : type === 'text' ? 'text' : 'number'}
+                            step={type === 'currency' ? '0.01' : undefined}
+                            value={form[key]}
+                            onChange={set(key)}
+                          />
+                        )}
+                        {type === 'currency' && form[key] !== '' ? (
+                          <span className="field-hint">{formatCurrency(form[key])}</span>
+                        ) : null}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              {customColumns.length ? (
+                <>
+                  <div className="form-section-title">Custom fields</div>
+                  <div className="form-grid">
+                    {customColumns.map((column) => (
+                      <label key={column.id} className="field">
+                        <span className="field-label">
+                          {column.label}{column.required ? <span style={{ color: 'var(--red)' }}> *</span> : null}
+                        </span>
+                        {column.type === 'dropdown' ? (
+                          <select className="input" value={custom[column.key] ?? ''} onChange={setCustomValue(column.key)} required={column.required}>
+                            <option value="">—</option>
+                            {column.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                        ) : column.type === 'boolean' ? (
+                          <select className="input" value={custom[column.key] ?? ''} onChange={setCustomValue(column.key)} required={column.required}>
+                            <option value="">—</option>
+                            <option value="1">Yes</option>
+                            <option value="0">No</option>
+                          </select>
+                        ) : (
+                          <input
+                            className="input"
+                            type={column.type === 'date' ? 'date' : ['number', 'currency', 'percentage'].includes(column.type) ? 'number' : 'text'}
+                            step={column.type === 'currency' ? '0.01' : undefined}
+                            value={custom[column.key] ?? ''}
+                            onChange={setCustomValue(column.key)}
+                            required={column.required}
+                          />
+                        )}
+                        {column.required ? null : <span className="field-hint">Optional</span>}
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !record}>
+                {busy ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  )
+}

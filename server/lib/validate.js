@@ -58,11 +58,22 @@ export function parseAssessmentDate(value) {
   let match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ].*)?$/)
   if (match) return validParts(Number(match[1]), Number(match[2]), Number(match[3]))
 
+  // A serial stored as text (a text-formatted column) is still a date.
+  if (/^\d{5}(?:\.\d+)?$/.test(text)) {
+    const serial = Number(text)
+    if (serial >= 20000 && serial < 80000) return fromSerial(serial)
+  }
+
   match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/)
   if (match) {
     let year = Number(match[3])
     if (year < 100) year += year > 70 ? 1900 : 2000
-    return validParts(year, Number(match[2]), Number(match[1]))
+    const dayFirst = validParts(year, Number(match[2]), Number(match[1]))
+    if (dayFirst) return dayFirst
+    // "04/15/2026" cannot be day-first; read it month-first instead of
+    // discarding a perfectly valid US-style date.
+    if (Number(match[1]) <= 12) return validParts(year, Number(match[1]), Number(match[2]))
+    return null
   }
 
   match = text.match(/^(\d{1,2})[- ]([A-Za-z]{3,9})[- ](\d{2,4})$/)
@@ -179,19 +190,38 @@ const optionalIso = (value) => {
 }
 
 /**
- * Stable duplicate key.
+ * Fields that make one Budget line different from another.
  *
- * The register has no assessment date column, so an asset or project is
- * identified together with its PO Date, which is the reporting period.
- * Project-based rows get their own namespace so a project ID can never
- * collide with an asset ID.
+ * A PO number is not an identity: one PO legitimately contains many cost
+ * lines (different projects, memos, departments, vendors, cost types and
+ * amounts). Two rows are the same record only when every one of these values
+ * is the same, so identical rows are still detected while separate entries
+ * under one PO are imported.
  */
-export const dedupeKeyFor = ({ assetId, serial, projectId, memo, poDate }) => {
-  const hasAssetIdentity = Boolean(cleanText(assetId) || cleanText(serial))
-  const identity = hasAssetIdentity
-    ? `${assetId || ''}|${serial || ''}`
-    : `${projectId || memo || ''}|~standard`
-  return crypto.createHash('sha256').update(`${identity}|${poDate || ''}`.toLowerCase()).digest('hex')
+const DEDUPE_FIELDS = [
+  'assetId', 'serial', 'name', 'category', 'brand', 'model', 'quantity',
+  'employee', 'department', 'location', 'purchaseDate', 'price', 'currentValue',
+  'warrantyStart', 'warrantyEnd', 'storage', 'storageType', 'ram', 'processor', 'os',
+  'vendorName', 'costType', 'projectId', 'projectName', 'memo', 'bau', 'remarks',
+  'employeeGl', 'costQ1', 'costQ2', 'costQ3', 'costQ4', 'totalBudgetFy', 'spendFy',
+  'savings', 'excess', 'po', 'poDate', 'pr', 'prDate',
+]
+
+const dedupeToken = (value) => {
+  if (value == null) return ''
+  if (typeof value === 'number') return Number.isFinite(value) ? String(Number(value.toFixed(6))) : ''
+  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  return String(value).replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/**
+ * Stable duplicate key: the complete business content of one cost entry.
+ * Omitting any of these fields would either reject legitimate lines that share
+ * a PO or treat an edited entry as the same record.
+ */
+export const dedupeKeyFor = (record = {}) => {
+  const payload = DEDUPE_FIELDS.map((key) => `${key}=${dedupeToken(record[key])}`).join('|')
+  return crypto.createHash('sha256').update(payload).digest('hex')
 }
 
 /** Numeric standard field with a field-specific error message. */
@@ -267,22 +297,24 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
     else errors.push('Requires an Asset ID, Serial Number, Project ID or Memo header/Description')
   }
 
-  // Financial year and quarter normally come from the PO Date. When that cell
-  // is blank an import falls back to the Purchase Date and then to today, so
-  // the record is still stored; the PO Date itself stays empty.
+  // Financial year and quarter come only from a valid PO Date. A blank or
+  // unreadable PO Date is reported as a warning for Excel uploads and as an
+  // error for manual entry; it is never silently replaced with the current
+  // year or quarter, and it is never taken from the Purchase Date.
   let poDate = classifyPoDate(input.poDate)
   if (poDate.error) {
     if (!lenient) {
       errors.push(poDate.error)
     } else {
-      const fallback = parseAssessmentDate(input.purchaseDate)
-      const now = new Date()
-      const year = fallback?.year ?? now.getUTCFullYear()
-      const month = fallback?.month ?? now.getUTCMonth() + 1
-      warnings.push(
-        `PO Date was blank or unreadable, so year and quarter were taken from ${fallback ? 'the Purchase Date' : 'the current period'}`,
-      )
-      poDate = { iso: null, year, quarter: quarterForMonth(month), month }
+      // PO Date is the only source of the reporting period. An Excel row is
+      // still imported with its data intact, but it gets no guessed year or
+      // quarter and the warning says exactly why.
+      warnings.push(`${poDate.error}. Imported without a financial year or quarter.`)
+      // A blank or unreadable PO Date is stored without a reporting year or
+      // quarter. The year and quarter columns are kept non-null for the DB
+      // constraint, but they carry no meaningful period and the UI shows
+      // "Not Available" because the PO Date is missing.
+      poDate = { iso: null, year: 0, quarter: '', month: null }
     }
   }
 
@@ -329,8 +361,8 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
     processor: cleanText(input.processor, 120),
     os: cleanText(input.os, 80),
     vendorName: cleanText(input.vendorName, 160),
-    assessmentYear: poDate.year || null,
-    assessmentQuarter: poDate.quarter || null,
+    assessmentYear: poDate.year ?? null,
+    assessmentQuarter: poDate.quarter ?? null,
     assessmentStatus,
     notes: cleanText(input.notes, 2000),
 
@@ -372,13 +404,7 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
 
   record.dedupeKey =
     record.assetId || record.serial || record.projectId || record.memo
-      ? dedupeKeyFor({
-          assetId: record.assetId,
-          serial: record.serial,
-          projectId: record.projectId,
-          memo: record.memo,
-          poDate: record.poDate || '',
-        })
+      ? dedupeKeyFor(record)
       : null
 
   return { record, errors, warnings, valid: errors.length === 0 }

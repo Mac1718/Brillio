@@ -842,6 +842,20 @@ textarea {
   transform: scale(1.003);
 }
 
+/* SAM import panel: smaller dropzone padding so the modal content fits
+   within the viewport and the dropzone does not dominate the modal. */
+.sam-dropzone {
+  padding: 28px 22px;
+}
+.sam-dropzone .dropzone-icon {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 6px;
+}
+.sam-dropzone .dropzone-file {
+  max-width: 300px;
+}
+
 .segmented {
   display: inline-flex;
   padding: 2px;
@@ -1155,25 +1169,28 @@ textarea {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  overflow-y: auto;
-  padding: 22px 14px;
+  padding: 40px 14px 22px;
   background: rgba(3, 7, 4, 0.55);
   backdrop-filter: blur(2px);
 }
 .modal {
   width: 100%;
   max-width: 620px;
-  margin: auto;
+  margin: auto 0 0;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--panel);
   box-shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .modal-lg { max-width: 860px; }
-.modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--border); }
+.modal-head { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--border); }
 .modal-head h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.012em; }
-.modal-body { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px 18px; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.modal-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px 18px; overflow: auto; }
+.modal-actions { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.body-modal-open { overflow: hidden; }
 
 .dropzone-icon {
   display: grid;
@@ -3556,7 +3573,7 @@ textarea {
   font-size: 11.5px;
 }
 
-/* Asset Inventory → View Records: the full, sheet-ordered table. */
+/* Budget → Records: the full, sheet-ordered table. */
 .source-table-wrap {
   overflow: auto;
   max-height: 68vh;
@@ -3607,4 +3624,99 @@ textarea {
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Format-selection popover for individual record download icons. */
+.format-popover-outer {
+  position: fixed;
+  z-index: 60;
+  display: inline-block;
+}
+
+.format-popover {
+  position: fixed;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.format-popover-row {
+  display: flex;
+  gap: 2px;
+}
+
+.format-option {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+
+.format-option:hover,
+.format-option:focus-visible {
+  background: var(--panel-2);
+  color: var(--text);
+  outline: none;
+}
+
+.format-option-icon {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+
+.format-option:hover .format-option-icon,
+.format-option:focus-visible .format-option-icon {
+  color: var(--accent);
+}
+
+
+/* SAM import modal: Budget-style fixed header and footer */
+.modal-overlay:has(.sam-import-modal) {
+  align-items: stretch;
+}
+
+.sam-import-modal {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  margin: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+.sam-import-layout {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sam-import-modal .modal-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sam-import-footer {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
 }

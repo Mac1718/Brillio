@@ -14,7 +14,7 @@ import {
 import { parsePeriodHeader } from '../../src/lib/periods.js'
 import { classifyCostType } from './costType.js'
 import { HttpError } from './http.js'
-import { normalizeAssessment } from './validate.js'
+import { dedupeKeyFor, normalizeAssessment } from './validate.js'
 
 export const ACCEPTED_EXTENSIONS = ['.xlsx', '.xls', '.csv']
 
@@ -323,7 +323,7 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
   const unrecognised = extraColumns.map((entry) => entry.label)
 
   const rows = []
-  const seenKeys = new Set()
+  const seenKeys = new Map()
   const vendorNames = new Set()
   const vendorNameCounts = new Map()
   let missingVendorName = 0
@@ -344,17 +344,17 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
     }
     const result = normalizeAssessment(input, { source: 'excel' })
     // A row with no identity column still needs a stable key, so it is
-    // identified by its own cells: re-uploading the same sheet skips it.
-    if (!result.record.dedupeKey) {
-      result.record.dedupeKey = crypto
-        .createHash('sha256')
-        .update(`${JSON.stringify(cells)}|${result.record.assessmentYear || ''}|${result.record.assessmentQuarter || ''}`)
-        .digest('hex')
-    }
+    // identified by its own cells: re-uploading the same sheet skips it. The
+    // key covers the whole business entry, so a second cost line under the
+    // same PO (different project, memo, vendor, cost type or amounts) is kept.
+    if (!result.record.dedupeKey) result.record.dedupeKey = dedupeKeyFor(result.record)
     const dupes = []
     if (result.record.dedupeKey) {
-      if (seenKeys.has(result.record.dedupeKey)) dupes.push('Duplicate of an earlier row in this file')
-      seenKeys.add(result.record.dedupeKey)
+      if (seenKeys.has(result.record.dedupeKey)) {
+        dupes.push(`Duplicate of row ${seenKeys.get(result.record.dedupeKey)}: every Budget field matches that row (same project, PO, cost type, vendor and amounts)`)
+      } else {
+        seenKeys.set(result.record.dedupeKey, row.__row)
+      }
     }
     if (result.record.vendorName) {
       vendorNames.add(result.record.vendorName)
@@ -367,11 +367,14 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
       result.valid = false
     }
 
+    // Every message names the sheet row it belongs to, so a preview or an
+    // aggregated warning list can never point at the wrong line.
+    const rowPrefix = `Row ${row.__row}: `
     rows.push({
       rowNumber: row.__row,
       record: result.record,
-      errors: result.errors,
-      warnings: result.warnings,
+      errors: result.errors.map((message) => `${rowPrefix}${message}`),
+      warnings: result.warnings.map((message) => `${rowPrefix}${message}`),
       valid: result.valid,
       raw: cells,
     })
@@ -411,6 +414,7 @@ export function summarise(rows, existingKeys = new Set()) {
   let valid = 0
   let invalid = 0
   let duplicates = 0
+  let warnings = 0
   rows.forEach((row) => {
     if (!row.valid) {
       invalid += 1
@@ -419,11 +423,13 @@ export function summarise(rows, existingKeys = new Set()) {
     if (existingKeys.has(row.record.dedupeKey)) {
       duplicates += 1
       row.duplicate = true
+      if (row.warnings.length) warnings += 1
       return
     }
     valid += 1
+    if (row.warnings.length) warnings += 1
   })
-  return { total: rows.length, valid, invalid, duplicates }
+  return { total: rows.length, valid, invalid, duplicates, warnings }
 }
 
 /** Payload for the browser: summary + a capped sample of rows. */

@@ -1,9 +1,12 @@
 import express from 'express'
-import { authenticate } from '../auth.js'
+import { authenticate, requireAdmin } from '../auth.js'
 import { listAudit } from '../lib/audit.js'
 
 const router = express.Router()
-router.use(authenticate)
+// The audit trail exposes who changed what, across the whole application. The
+// navigation already restricts it to administrators, so the API must too:
+// hiding the page in the browser is not an access control.
+router.use(authenticate, requireAdmin)
 
 /** GET /api/audit?module=&action=&recordId=&limit=&offset= */
 router.get('/', async (req, res, next) => {

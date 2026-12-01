@@ -1,6 +1,7 @@
 import express from 'express'
 import crypto from 'node:crypto'
 import multer from 'multer'
+import * as XLSX from 'xlsx'
 import { config } from '../config.js'
 import { one, query, tx } from '../db.js'
 import { authenticate, requireAdmin } from '../auth.js'
@@ -9,11 +10,57 @@ import { recordDeletion } from '../lib/recycleBin.js'
 import { renderSoftwarePdf, softwareFilename } from '../lib/recordPdf.js'
 import { LICENCE_TYPES, SOFTWARE_STATUSES, normalizeSoftware, withExpiry } from '../lib/software.js'
 import {
+  createCustomColumn,
+  customValuesForRecord,
+  customValuesForRecords,
+  listCustomColumns,
+  saveCustomValues,
+} from '../lib/customFields.js'
+import {
   analyseSamSheet,
   buildSamTemplate,
   isAcceptedSamFile,
   parseSamWorkbook,
 } from '../lib/samExcel.js'
+
+function normalizeHeader(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+function excelDateSerial(value) {
+  const match = String(value ?? '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return null
+  const utc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  if (!Number.isFinite(utc)) return null
+  return Math.round((utc - Date.UTC(1899, 11, 30)) / 86400000)
+}
+
+function excelNumber(value) {
+  if (value == null || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+function excelValue(value, type) {
+  if (value == null || value === '') return null
+  if (type === 'date') return excelDateSerial(value)
+  if (type === 'number') return excelNumber(value)
+  return String(value)
+}
+
+function safeName(value, fallback = 'Record') {
+  const cleaned = String(value ?? '')
+    .normalize('NFC')
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+  return (cleaned || fallback).slice(0, 90)
+}
 
 const router = express.Router()
 router.use(authenticate)
@@ -123,6 +170,10 @@ router.get('/', async (req, res, next) => {
 
     const now = new Date()
     const items = rows.map((row) => shape(row, now))
+    const [customColumns, customValues] = await Promise.all([
+      listCustomColumns('software'),
+      customValuesForRecords(items.map((item) => item.id), 'software'),
+    ])
 
     // Statistics describe exactly the records in view: search and status filters
     // therefore move the KPI cards and charts together with the table.
@@ -178,7 +229,8 @@ router.get('/', async (req, res, next) => {
     })
 
     res.json({
-      items,
+      items: items.map((item) => ({ ...item, custom: customValues[item.id] || {} })),
+      columns: customColumns,
       summary,
       byVendor,
       expiryTrend,
@@ -252,23 +304,41 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
     const now = new Date().toISOString()
     const userId = req.user.id
 
+    // Extra sheet columns become optional SAM custom columns. A label that
+    // already exists is reused instead of being created twice.
+    const columnByLabel = new Map(
+      (await listCustomColumns('software', { includeInactive: true })).map((column) => [column.label.toLowerCase(), column]),
+    )
+    const createdColumns = []
+    for (const column of analysis.customColumns || []) {
+      if (columnByLabel.has(column.label.toLowerCase())) continue
+      try {
+        const created = await createCustomColumn({ module: 'software', label: column.label, type: column.type }, req.user)
+        columnByLabel.set(column.label.toLowerCase(), created)
+        createdColumns.push(created.label)
+      } catch {
+        // A heading that cannot become a column must not lose the row.
+      }
+    }
+
     await tx(async (db) => {
       for (const row of importable) {
         const values = row.values
+        const recordId = crypto.randomUUID()
         await db.query(
           `INSERT INTO software_assets (id, name, purchased_date, expiry_date, vendor_id, vendor_name, licence_type,
              licence_quantity, software_status, remarks, source, raw_row, dedupe_key, created_by, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            crypto.randomUUID(),
-            values.name || 'Unnamed software',
-            values.purchasedDate,
-            values.expiryDate || '',
+            recordId,
+            values.name ?? null,
+            values.purchasedDate ?? null,
+            values.expiryDate ?? null,
             values.vendorName ? vendors.get(values.vendorName.toLowerCase()) || null : null,
-            values.vendorName,
+            values.vendorName ?? null,
             null,
             null,
-            values.softwareStatus,
+            values.softwareStatus ?? null,
             null,
             'excel',
             JSON.stringify({ sheet: analysis.sheetName, values: row.raw }),
@@ -278,6 +348,15 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
             now,
           ],
         )
+        const custom = {}
+        Object.entries(row.custom || {}).forEach(([label, value]) => {
+          const column = columnByLabel.get(String(label).toLowerCase())
+          if (column) custom[column.key] = value
+        })
+        if (Object.keys(custom).length) {
+          const saved = await saveCustomValues(db, recordId, custom, req.user, 'software')
+          if (saved.errors.length) throw new HttpError(422, saved.errors[0])
+        }
       }
     })
 
@@ -290,6 +369,7 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
         invalid: analysis.summary.invalid,
       },
       statistics: summary,
+      createdColumns,
     })
   } catch (error) {
     if (/unique|duplicate/i.test(String(error.message))) {
@@ -314,39 +394,46 @@ router.post('/', requireAdmin, async (req, res, next) => {
 
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
+    const vendorId = await vendorIdFor(record.vendorName)
     try {
-      await query(
-        `INSERT INTO software_assets (id, name, purchased_date, expiry_date, vendor_id, vendor_name, licence_type,
-           licence_quantity, software_status, remarks, source, raw_row, dedupe_key, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          record.name,
-          record.purchasedDate,
-          record.expiryDate,
-          await vendorIdFor(record.vendorName),
-          record.vendorName,
-          record.licenceType,
-          record.licenceQuantity,
-          record.softwareStatus,
-          record.remarks,
-          'manual',
-          null,
-          record.dedupeKey,
-          req.user.id,
-          now,
-          now,
-        ],
-      )
+      await tx(async (scoped) => {
+        await scoped.query(
+          `INSERT INTO software_assets (id, name, purchased_date, expiry_date, vendor_id, vendor_name, licence_type,
+             licence_quantity, software_status, remarks, source, raw_row, dedupe_key, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            record.name,
+            record.purchasedDate,
+            record.expiryDate,
+            vendorId,
+            record.vendorName,
+            record.licenceType,
+            record.licenceQuantity,
+            record.softwareStatus,
+            record.remarks,
+            'manual',
+            null,
+            record.dedupeKey,
+            req.user.id,
+            now,
+            now,
+          ],
+        )
+        if (req.body?.custom) {
+          const saved = await saveCustomValues(scoped, id, req.body.custom, req.user, 'software')
+          if (saved.errors.length) throw new HttpError(422, saved.errors[0])
+        }
+      })
     } catch (error) {
       if (/unique|duplicate/i.test(String(error.message))) {
-        return res.status(409).json({ error: 'A software record with this name and purchase/expiry dates already exists' })
+        return res.status(409).json({ error: 'A software record with the same name, vendor, status and dates already exists' })
       }
       throw error
     }
 
     const created = await one('SELECT * FROM software_assets WHERE id = ?', [id])
-    res.status(201).json({ item: shape(created) })
+    res.status(201).json({ item: { ...shape(created), custom: await customValuesForRecord(id, 'software') } })
   } catch (error) {
     next(error)
   }
@@ -374,30 +461,37 @@ router.patch('/:id', requireAdmin, async (req, res, next) => {
     }
 
     const clash = await one('SELECT id FROM software_assets WHERE dedupe_key = ? AND id <> ?', [record.dedupeKey, existing.id])
-    if (clash) return res.status(409).json({ error: 'Another software record already uses this name and dates' })
+    if (clash) return res.status(409).json({ error: 'Another software record already uses the same name, vendor, status and dates' })
 
-    await query(
-      `UPDATE software_assets SET name = ?, purchased_date = ?, expiry_date = ?, vendor_id = ?, vendor_name = ?,
-         licence_type = ?, licence_quantity = ?, software_status = ?, remarks = ?, dedupe_key = ?, updated_at = ?
-       WHERE id = ?`,
-      [
-        record.name,
-        record.purchasedDate,
-        record.expiryDate,
-        await vendorIdFor(record.vendorName),
-        record.vendorName,
-        record.licenceType,
-        record.licenceQuantity,
-        record.softwareStatus,
-        record.remarks,
-        record.dedupeKey,
-        new Date().toISOString(),
-        existing.id,
-      ],
-    )
+    const vendorId = await vendorIdFor(record.vendorName)
+    await tx(async (scoped) => {
+      await scoped.query(
+        `UPDATE software_assets SET name = ?, purchased_date = ?, expiry_date = ?, vendor_id = ?, vendor_name = ?,
+           licence_type = ?, licence_quantity = ?, software_status = ?, remarks = ?, dedupe_key = ?, updated_at = ?
+         WHERE id = ?`,
+        [
+          record.name,
+          record.purchasedDate,
+          record.expiryDate,
+          vendorId,
+          record.vendorName,
+          record.licenceType,
+          record.licenceQuantity,
+          record.softwareStatus,
+          record.remarks,
+          record.dedupeKey,
+          new Date().toISOString(),
+          existing.id,
+        ],
+      )
+      if (req.body?.custom) {
+        const saved = await saveCustomValues(scoped, existing.id, req.body.custom, req.user, 'software')
+        if (saved.errors.length) throw new HttpError(422, saved.errors[0])
+      }
+    })
 
     const updated = await one('SELECT * FROM software_assets WHERE id = ?', [existing.id])
-    res.json({ item: shape(updated) })
+    res.json({ item: { ...shape(updated), custom: await customValuesForRecord(existing.id, 'software') } })
   } catch (error) {
     next(error)
   }
@@ -407,12 +501,116 @@ router.get('/:id/pdf', async (req, res, next) => {
   try {
     const row = await one('SELECT * FROM software_assets WHERE id = ?', [req.params.id])
     if (!row) throw new HttpError(404, 'Software record not found')
-    const record = shape(row, new Date())
+    const [columns, values] = await Promise.all([
+      listCustomColumns('software'),
+      customValuesForRecord(req.params.id, 'software'),
+    ])
+    const record = {
+      ...shape(row, new Date()),
+      customColumns: columns.map((column) => ({ label: column.label, type: column.type, value: values[column.key] ?? null })),
+    }
     const buffer = await renderSoftwarePdf(record)
     const filename = softwareFilename(record)
     res.set('Content-Type', 'application/pdf')
     res.set('Cache-Control', 'private, no-store')
     res.set('Content-Disposition', `attachment; filename="${filename}"`)
+    res.set('Content-Length', String(buffer.length))
+    res.send(buffer)
+  } catch (error) {
+    next(error)
+  }
+})
+
+// Individual SAM record Excel export. A single stored software licence, built
+// on the server from the database so the file always reflects the current
+// record (including edits and custom columns). Every cell is a literal value -
+// numbers as native numbers, dates as date serials with a yyyy-mm-dd format,
+// text as strings. No formula cells are generated, so untrusted text fields
+// cannot inject spreadsheet formulas.
+router.get('/:id/excel', async (req, res, next) => {
+  try {
+    const row = await one('SELECT * FROM software_assets WHERE id = ?', [req.params.id])
+    if (!row) throw new HttpError(404, 'Software record not found')
+    const record = shape(row, new Date())
+
+    const customColumns = await listCustomColumns('software')
+    const customValues = await customValuesForRecord(req.params.id, 'software')
+
+    const seenLabels = new Set()
+    const headers = []
+    const addHeader = (label) => {
+      const normalized = normalizeHeader(label)
+      if (!normalized || seenLabels.has(normalized)) return false
+      seenLabels.add(normalized)
+      headers.push(label)
+      return true
+    }
+
+    // SAM standard fields, in a sensible display order.
+    const columns = []
+    const standard = [
+      ['name', 'Software Name', 'text'],
+      ['vendorName', 'Software Vendor', 'text'],
+      ['softwareStatus', 'Software Status', 'text'],
+      ['purchasedDate', 'Purchase Date', 'date'],
+      ['expiryDate', 'Expiry Date', 'date'],
+      ['licenceType', 'Licence Type', 'text'],
+      ['licenceQuantity', 'Licence Quantity', 'number'],
+      ['remarks', 'Remarks', 'text'],
+      ['source', 'Source', 'text'],
+      ['createdAt', 'Created At', 'text'],
+      ['updatedAt', 'Last Updated', 'text'],
+    ]
+    for (const [key, label, type] of standard) {
+      if (addHeader(label)) columns.push({ key, label, type })
+    }
+    // Custom columns, if any, appended after the standard fields so they never
+    // collide with a standard heading SAM already owns.
+    for (const column of customColumns) {
+      if (addHeader(column.label)) {
+        columns.push({ key: column.key, label: column.label, type: column.type })
+      }
+    }
+
+    const rowValues = {}
+    for (const { key, label, type } of columns) {
+      rowValues[label] = excelValue(record[key], type)
+    }
+    // Apply custom values on top of the standard fields. Only columns that have a
+    // stored custom value are overwritten; standard fields and custom columns with
+    // no value for this record stay as written above. The de-duplicated `columns`
+    // list is used so a duplicate label never overwrites a value.
+    for (const column of columns) {
+      if (customValues[column.key] == null) continue
+      const label = column.label
+      if (!headers.includes(label)) continue
+      const numeric = ['number', 'currency', 'percentage'].includes(column.type)
+      rowValues[label] = excelValue(customValues[column.key], numeric ? 'number' : column.type)
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet([rowValues], { header: headers })
+
+    // Date cells are written as date serials with a date number format.
+    const dateLabels = new Set(columns.filter((entry) => entry.type === 'date').map((entry) => entry.label))
+    const range = XLSX.utils.decode_range(worksheet['!ref'])
+    for (let rowIndex = 1; rowIndex <= range.e.r; rowIndex += 1) {
+      for (let columnIndex = 0; columnIndex <= range.e.c; columnIndex += 1) {
+        if (!dateLabels.has(headers[columnIndex])) continue
+        const address = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })
+        const cell = worksheet[address]
+        if (cell) cell.z = 'yyyy-mm-dd'
+      }
+    }
+
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Software')
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
+
+    const filename = `Software_${safeName(record.name, 'Record')}.xlsx`
+    res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.set('Cache-Control', 'private, no-store')
+    res.set('Content-Disposition', `attachment; filename="${filename}"`)
+    res.set('X-Record-Count', '1')
     res.set('Content-Length', String(buffer.length))
     res.send(buffer)
   } catch (error) {

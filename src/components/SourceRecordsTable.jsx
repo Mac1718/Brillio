@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Pencil, Search, X } from 'lucide-react'
 import { Badge } from './ui'
 import { api, toQueryString } from '../lib/api'
 import { formatCurrency } from '../lib/format'
@@ -29,7 +29,7 @@ function displayValue(value, kind, currency) {
 }
 
 /**
- * Asset Inventory → View Records.
+ * Budget → Records.
  *
  * Renders every column of the imported worksheet in the sheet's own order and
  * with its own headings, followed by custom columns and year-wise quarter /
@@ -37,7 +37,17 @@ function displayValue(value, kind, currency) {
  * comes from the API, which reads the header snapshot and raw cells stored with
  * each record, so nothing is dropped between Excel, the database and this table.
  */
-export default function SourceRecordsTable({ settings, fileName, onSelect }) {
+export default function SourceRecordsTable({
+  settings,
+  fileName,
+  onSelect,
+  onEdit,
+  selectedIds = new Set(),
+  onToggleSelected,
+  onToggleAllPage,
+  onSearchTerm,
+  reloadKey = 0,
+}) {
   const currency = settings?.currency || 'INR'
   const [state, setState] = useState({ columns: [], items: [], total: 0 })
   const [search, setSearch] = useState('')
@@ -55,7 +65,8 @@ export default function SourceRecordsTable({ settings, fileName, onSelect }) {
 
   useEffect(() => {
     setPage(1)
-  }, [term, pageSize, sort])
+    onSearchTerm?.(term)
+  }, [term, pageSize, sort, onSearchTerm])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -79,13 +90,15 @@ export default function SourceRecordsTable({ settings, fileName, onSelect }) {
 
   useEffect(() => {
     load()
-  }, [load])
+  }, [load, reloadKey])
 
   const pages = Math.max(1, Math.ceil(state.total / pageSize))
   const currentPage = Math.min(page, pages)
   const toggleSort = (key) =>
     setSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }))
   const startIndex = (currentPage - 1) * pageSize
+  const pageIds = state.items.map((item) => item.id)
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id))
 
   return (
     <div className="card overflow-hidden">
@@ -129,6 +142,14 @@ export default function SourceRecordsTable({ settings, fileName, onSelect }) {
           <table className="data-table source-table">
             <thead>
               <tr>
+                <th className="w-9">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={() => onToggleAllPage?.(pageIds)}
+                    aria-label="Select every record on this page"
+                  />
+                </th>
                 <th className="source-index" title="#">#</th>
                 {state.columns.map((column) => (
                   <th
@@ -143,11 +164,20 @@ export default function SourceRecordsTable({ settings, fileName, onSelect }) {
                     </span>
                   </th>
                 ))}
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {state.items.map((item, index) => (
                 <tr key={item.id} className={onSelect ? 'clickable' : undefined} onClick={() => onSelect?.(item.id)}>
+                  <td onClick={(event) => event.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(item.id)}
+                      onChange={() => onToggleSelected?.(item.id)}
+                      aria-label={`Select record ${startIndex + index + 1}`}
+                    />
+                  </td>
                   <td className="source-index mono faint">{startIndex + index + 1}</td>
                   {state.columns.map((column) => {
                     const shown = displayValue(item.values[column.key], column.kind, currency)
@@ -157,12 +187,23 @@ export default function SourceRecordsTable({ settings, fileName, onSelect }) {
                       </td>
                     )
                   })}
+                  <td className="text-right" onClick={(event) => event.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => onEdit?.(item.id)}
+                      title="Edit record"
+                      aria-label={`Edit record ${startIndex + index + 1}`}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  </td>
                 </tr>
               ))}
               {!loading && !state.items.length ? (
                 <tr>
-                  <td colSpan={state.columns.length + 1} className="py-10 text-center">
-                    <p className="text-[13px] font-medium">{term ? 'No records match this search' : 'No assessment records yet'}</p>
+                  <td colSpan={state.columns.length + 3} className="py-10 text-center">
+                    <p className="text-[13px] font-medium">{term ? 'No records match this search' : 'No budget records yet'}</p>
                     <p className="mt-1 text-[11.5px] faint">
                       {term ? 'Clear the search to see every record.' : 'Import a register in Excel Center to see every original column here.'}
                     </p>
@@ -171,7 +212,7 @@ export default function SourceRecordsTable({ settings, fileName, onSelect }) {
               ) : null}
               {loading && !state.items.length ? (
                 <tr>
-                  <td colSpan={state.columns.length + 1} className="py-8 text-center text-[12px] faint">Loading records…</td>
+                  <td colSpan={state.columns.length + 3} className="py-8 text-center text-[12px] faint">Loading records…</td>
                 </tr>
               ) : null}
             </tbody>

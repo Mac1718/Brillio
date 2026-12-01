@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { parseAssessmentDate, isoDate, cleanText, parseNumber } from './validate.js'
+import { parseAssessmentDate, isoDate, parseNumber } from './validate.js'
 
 export const LICENCE_TYPES = ['Perpetual', 'Subscription', 'Annual', 'Monthly', 'Trial', 'OEM', 'Open Source', 'Other']
 export const SOFTWARE_STATUSES = ['Active', 'Inactive', 'Suspended', 'Retired']
@@ -22,6 +22,7 @@ export function daysBetween(isoFrom, isoTo) {
  *   expiring30   : expires today or within the next 30 days
  *   expiring60   : expires within the next 60 days
  *   active       : more than 60 days remaining
+ *   unknown      : no expiry date recorded
  */
 export function expiryState(daysRemaining) {
   if (daysRemaining == null) return 'unknown'
@@ -61,29 +62,37 @@ const text = (value, max = 300) => {
   return trimmed.length > max ? trimmed.slice(0, max) : trimmed
 }
 
-export function dedupeKeyForSoftware({ name, purchasedDate, expiryDate }) {
+/**
+ * Duplicate identity for a SAM licence.
+ *
+ * Every identifying field takes part, so two licences that differ by vendor,
+ * status, purchase date or expiry date are kept as separate records while a
+ * genuinely identical row is still recognised as a duplicate. A record whose
+ * fields are all blank still gets a stable key, so uploading the same empty row
+ * twice does not create a second record.
+ */
+export function dedupeKeyForSoftware({ name, vendorName, softwareStatus, purchasedDate, expiryDate }) {
+  const part = (value) => (value == null ? '' : String(value).trim().toLowerCase())
   return crypto
     .createHash('sha256')
-    .update([name || '', purchasedDate || '', expiryDate || ''].join('|').toLowerCase())
+    .update([name, vendorName, softwareStatus, purchasedDate, expiryDate].map(part).join('|'))
     .digest('hex')
 }
 
-/** Validation shared by create and update so both paths behave identically. */
-export function normalizeSoftware(input, { partial = false, lenient = false } = {}) {
+/**
+ * Validation shared by create, update and the Excel importer.
+ *
+ * No SAM field is mandatory: a blank value is stored as NULL and never filled
+ * with a default. Only a value that is present but unreadable (an invalid date,
+ * a reversed date range, a non-numeric quantity) is a validation error.
+ */
+export function normalizeSoftware(input) {
   const errors = {}
 
-  // lenient is used by the Excel importer: a blank cell is never a reason to
-  // reject a row, so the record keeps whatever values the sheet provides.
   const name = text(input.name, 200)
-  if (!lenient && (!partial || input.name !== undefined)) {
-    if (!name) errors.name = 'Software name is required'
-  }
 
-  const parseRequiredDate = (value, key, label) => {
-    if (value == null || String(value).trim() === '') {
-      if (!lenient && (!partial || input[key] !== undefined)) errors[key] = `${label} is required`
-      return null
-    }
+  const parseOptionalDate = (value, key, label) => {
+    if (value == null || String(value).trim() === '') return null
     const parts = parseAssessmentDate(value)
     if (!parts) {
       errors[key] = `${label} is not a valid date`
@@ -92,8 +101,8 @@ export function normalizeSoftware(input, { partial = false, lenient = false } = 
     return isoDate(parts.year, parts.month, parts.day)
   }
 
-  const purchasedDate = parseRequiredDate(input.purchasedDate, 'purchasedDate', 'Purchased date')
-  const expiryDate = parseRequiredDate(input.expiryDate, 'expiryDate', 'Expiry date')
+  const purchasedDate = parseOptionalDate(input.purchasedDate, 'purchasedDate', 'Purchased date')
+  const expiryDate = parseOptionalDate(input.expiryDate, 'expiryDate', 'Expiry date')
 
   if (purchasedDate && expiryDate && expiryDate < purchasedDate) {
     errors.expiryDate = 'Expiry date cannot be before the purchased date'
@@ -110,14 +119,19 @@ export function normalizeSoftware(input, { partial = false, lenient = false } = 
     }
   }
 
-  // Known values are canonicalised; anything else is kept as typed rather than rejected.
+  // Known values are canonicalised; anything else is kept as typed. A blank
+  // status stays blank rather than being filled in with "Active".
   const statusRaw = text(input.softwareStatus, 40)
   const licenceRaw = text(input.licenceType, 60)
-  const status = statusRaw ? SOFTWARE_STATUSES.find((entry) => entry.toLowerCase() === statusRaw.toLowerCase()) || statusRaw : 'Active'
-  const licenceType = licenceRaw ? LICENCE_TYPES.find((entry) => entry.toLowerCase() === licenceRaw.toLowerCase()) || licenceRaw : null
+  const status = statusRaw
+    ? SOFTWARE_STATUSES.find((entry) => entry.toLowerCase() === statusRaw.toLowerCase()) || statusRaw
+    : null
+  const licenceType = licenceRaw
+    ? LICENCE_TYPES.find((entry) => entry.toLowerCase() === licenceRaw.toLowerCase()) || licenceRaw
+    : null
 
   const record = {
-    name,
+    name: name || null,
     purchasedDate,
     expiryDate,
     vendorName: text(input.vendorName, 160),
@@ -127,7 +141,7 @@ export function normalizeSoftware(input, { partial = false, lenient = false } = 
     remarks: text(input.remarks, 2000),
   }
 
-  record.dedupeKey = name && purchasedDate && expiryDate ? dedupeKeyForSoftware(record) : null
+  record.dedupeKey = dedupeKeyForSoftware(record)
 
   return { record, errors, valid: Object.keys(errors).length === 0 }
 }

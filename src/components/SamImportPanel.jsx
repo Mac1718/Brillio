@@ -83,7 +83,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
       setPreview(null)
       setFile(null)
       if (inputRef.current) inputRef.current.value = ''
-      onImported?.(response)
+      console.log('[SamImport] calling onImported'); onImported?.(response)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -105,13 +105,13 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Upload SAM Excel">
-      <div className="modal modal-lg">
+      <div className="modal modal-lg sam-import-modal">
         <div className="modal-head">
           <div>
             <h3>Upload SAM Excel</h3>
             <p className="text-[11.5px] faint">
               Five standard columns: Software Name, Software Vendor, Software Status, Purchase Date, Expire Date.
-              No field is mandatory — blank cells are imported as they are.
+              No field is mandatory — blank cells are imported as they are, and extra columns become custom columns.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -122,9 +122,10 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
           </div>
         </div>
 
-        <div className="modal-body">
+        <div className="sam-import-layout">
+          <div className="modal-body">
           <div
-            className={`dropzone ${dragging ? 'dragging' : ''}`}
+            className={`dropzone sam-dropzone ${dragging ? 'dragging' : ''}`}
             onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
             onDragLeave={() => setDragging(false)}
             onDrop={onDrop}
@@ -175,11 +176,12 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
 
           {preview ? (
             <>
-              <div className="grid gap-2 sm:grid-cols-4">
+              <div className="grid gap-2 sm:grid-cols-5">
                 {[
                   { label: 'Rows', value: summary.total, tone: 'neutral' },
                   { label: 'Ready', value: summary.ready, tone: 'green' },
                   { label: 'Duplicates', value: summary.duplicates, tone: 'amber' },
+                  { label: 'Warnings', value: summary.warnings ?? 0, tone: 'neutral' },
                   { label: 'Invalid', value: summary.invalid, tone: 'red' },
                 ].map((stat) => (
                   <div key={stat.label} className="rounded-[9px] px-3 py-2" style={{ background: 'var(--panel-2)' }}>
@@ -220,12 +222,12 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
                 ) : null}
                 {preview.unrecognisedColumns?.length ? (
                   <p className="mt-2">
-                    Not part of the SAM structure and not imported: {preview.unrecognisedColumns.join(', ')}.
+                    Extra columns kept as optional custom columns: {preview.unrecognisedColumns.join(', ')}.
                   </p>
                 ) : null}
               </div>
 
-              <div className="table-scroll" style={{ maxHeight: 380 }}>
+              <div className="table-scroll" style={{ maxHeight: 200 }}>
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -242,11 +244,11 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
                     {preview.rows.map((row) => (
                       <tr key={row.rowNumber}>
                         <td className="mono faint">{row.rowNumber}</td>
-                        <td className="font-medium">{row.values.name || <span className="faint">—</span>}</td>
-                        <td>{row.values.vendorName || '—'}</td>
-                        <td>{row.values.softwareStatus || '—'}</td>
-                        <td className="mono">{row.values.purchasedDate || '—'}</td>
-                        <td className="mono">{row.values.expiryDate || '—'}</td>
+                        <td className="font-medium">{row.values.name || <span className="faint">-</span>}</td>
+                        <td>{row.values.vendorName || '-'}</td>
+                        <td>{row.values.softwareStatus || '-'}</td>
+                        <td className="mono">{row.values.purchasedDate || '-'}</td>
+                        <td className="mono">{row.values.expiryDate || '-'}</td>
                         <td>
                           {row.duplicate ? (
                             <Badge tone="amber">{duplicateLabel(row.duplicate)}</Badge>
@@ -267,17 +269,19 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
                 <p className="text-[11px] faint">Showing the first {preview.rows.length} rows of {summary.total}. All {summary.total} rows are validated when you import.</p>
               ) : null}
 
-              <div className="modal-actions">
+              
+            </>
+          ) : null}
+          </div>
+          <div className="modal-actions sam-import-footer">
                 <button type="button" className="btn" onClick={() => file && runPreview(file)} disabled={busy}>
                   <RefreshCw size={13} /> Re-check
                 </button>
                 <button type="button" className="btn" onClick={reset}>Discard</button>
                 <button type="button" className="btn btn-primary" onClick={commit} disabled={!canImport || busy}>
-                  {busy ? 'Importing…' : `Import ${summary.ready} record${summary.ready === 1 ? '' : 's'}`}
+                  {busy ? 'Importing…' : `Import ${summary?.ready ?? 0} record${summary?.ready === 1 ? '' : 's'}`}
                 </button>
               </div>
-            </>
-          ) : null}
         </div>
       </div>
     </div>

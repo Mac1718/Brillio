@@ -181,6 +181,7 @@ export default function ImportPanel({ onImported, notify }) {
                 { label: 'Rows', value: summary.total, tone: 'neutral' },
                 { label: 'Ready', value: summary.valid, tone: 'green' },
                 { label: 'Duplicates', value: summary.duplicates, tone: 'amber' },
+                { label: 'Warnings', value: summary.warnings ?? 0, tone: 'violet' },
                 { label: 'Invalid', value: summary.invalid, tone: 'red' },
               ].map((stat) => (
                 <div key={stat.label} className="rounded-[9px] px-3 py-2" style={{ background: 'var(--panel-2)' }}>

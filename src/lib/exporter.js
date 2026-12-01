@@ -43,7 +43,7 @@ export function assetsToSheetRows(assets) {
   })
 }
 
-export function downloadAssets(assets, filename = 'it-asset-inventory.xlsx') {
+export function downloadAssets(assets, filename = 'budget.xlsx') {
   const worksheet = XLSX.utils.json_to_sheet(assetsToSheetRows(assets))
   const workbook = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Assets')
@@ -138,7 +138,7 @@ export function downloadSummaryReport({ dataset, assets, kpis, departmentRows, c
       'Support Tickets',
     )
   }
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(assetsToSheetRows(assets)), 'Asset Inventory')
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(assetsToSheetRows(assets)), 'Budget')
 
   XLSX.writeFile(wb, `it-asset-summary-${new Date().toISOString().slice(0, 10)}.xlsx`)
 }

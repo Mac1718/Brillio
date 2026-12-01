@@ -817,6 +817,97 @@ describe('assessments', () => {
   })
 })
 
+describe('Budget import duplicate detection and PO Date', () => {
+  const duplicateWorkbook = () => workbook([
+    ['Department', 'Cost Type', 'Project ID', 'Project Name', 'Memo', 'Vendor Name', 'Cost Q1', 'Total Budget FY', 'PO', 'PO Date', 'PR', 'PR Date'],
+    // One PO legitimately carries different cost lines.
+    ['IT', 'Other cost', 'BRTP00418', 'BRTP00418 · DWS', '', 'QA PO Vendor', 1000, 1000, 'BRTP00418', '2026-04-15', '', ''],
+    ['Finance', 'Other cost', 'BRTP00418', 'BRTP00418 · DWS', '', 'QA PO Vendor', 2000, 2000, 'BRTP00418', '2026-04-15', '', ''],
+    // Exact duplicate of the first row.
+    ['IT', 'Other cost', 'BRTP00418', 'BRTP00418 · DWS', '', 'QA PO Vendor', 1000, 1000, 'BRTP00418', '2026-04-15', '', ''],
+    ['IT', 'Other cost', 'OTHER-PROJECT-1', 'Other project', '', 'QA PO Vendor', 1000, 1000, 'BRTP00418', '2026-04-15', '', ''],
+    ['IT', 'Hardware', 'BRTP00418', 'BRTP00418 · DWS', '', 'QA PO Vendor', 1000, 1000, 'BRTP00418', '2026-04-15', '', ''],
+  ])
+
+  test('a PO number is not a duplicate key: separate cost lines import, exact rows do not', async () => {
+    const preview = await upload('/api/assessments/import/preview', duplicateWorkbook(), 'qa-dupe.xlsx', cookies.admin)
+    assert.equal(preview.status, 200)
+    const byRow = new Map(preview.data.rows.map((row) => [row.rowNumber, row]))
+    assert.equal(byRow.get(2).valid, true)
+    assert.equal(byRow.get(3).valid, true, 'a second cost entry under the same PO must be accepted')
+    assert.equal(byRow.get(3).duplicate, false)
+    assert.equal(byRow.get(4).valid, false)
+    assert.match(byRow.get(4).errors[0], /Duplicate of row 2/)
+    assert.match(byRow.get(4).errors[0], /every Budget field matches/)
+    assert.equal(byRow.get(5).valid, true, 'same PO, different project')
+    assert.equal(byRow.get(6).valid, true, 'same PO, different cost type')
+
+    const commit = await upload('/api/assessments/import/commit', duplicateWorkbook(), 'qa-dupe.xlsx', cookies.admin)
+    assert.equal(commit.status, 201)
+    assert.equal(commit.data.summary.imported, 4)
+
+    const stored = await api('/api/assessments?search=BRTP00418', { cookie: cookies.admin })
+    assert.equal(stored.data.total, 4)
+    const departments = stored.data.items.map((item) => item.department).sort()
+    assert.deepEqual(departments, ['Finance', 'IT', 'IT', 'IT'])
+
+    // The same file again has no new business content to add.
+    const repeat = await upload('/api/assessments/import/commit', duplicateWorkbook(), 'qa-dupe.xlsx', cookies.admin)
+    assert.equal(repeat.status, 422)
+  })
+
+  test('PO Date accepts date cells, text dates, serials and reports row-level gaps', async () => {
+    const rows = [
+      ['Department', 'Project ID', 'Memo', 'PO', 'PO Date', 'PR Date'],
+      ['IT', 'QA-DATE-1', 'date cell', 'QA-PO-D1', new Date(2026, 3, 15), ''],
+      ['IT', 'QA-DATE-2', 'text day first', 'QA-PO-D2', '15/04/2026', '2026-05-01'],
+      ['IT', 'QA-DATE-3', 'serial number', 'QA-PO-D3', 46127, ''],
+      ['IT', 'QA-DATE-4', 'serial as text', 'QA-PO-D4', '46127', ''],
+      ['IT', 'QA-DATE-5', 'us text', 'QA-PO-D5', '04/15/2026', ''],
+      ['IT', 'QA-DATE-6', 'blank po date', 'QA-PO-D6', '', '2026-06-06'],
+      ['IT', 'QA-DATE-7', 'invalid po date', 'QA-PO-D7', 'not-a-date', ''],
+    ]
+    const sheet = XLSX.utils.aoa_to_sheet(rows, { cellDates: true })
+    const book = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book, sheet, 'Budget')
+    const buffer = XLSX.write(book, { type: 'buffer', bookType: 'xlsx', cellDates: true })
+
+    const preview = await upload('/api/assessments/import/preview', buffer, 'qa-dates.xlsx', cookies.admin)
+    assert.equal(preview.status, 200)
+    assert.equal(preview.data.poDateColumn, 4, 'the PO Date column must be mapped by its header')
+    const byRow = new Map(preview.data.rows.map((row) => [row.rowNumber, row]))
+    for (const rowNumber of [2, 3, 4, 5, 6]) {
+      assert.equal(byRow.get(rowNumber).record.poDate, '2026-04-15', `row ${rowNumber} date`)
+      assert.equal(byRow.get(rowNumber).record.assessmentYear, 2026)
+      assert.equal(byRow.get(rowNumber).record.assessmentQuarter, 'Q2')
+    }
+    assert.equal(byRow.get(3).record.prDate, '2026-05-01')
+    assert.notEqual(byRow.get(3).record.poDate, byRow.get(3).record.prDate)
+
+    const blank = byRow.get(7)
+    assert.equal(blank.record.poDate, null)
+    assert.equal(blank.record.assessmentYear, 0)
+    assert.equal(blank.record.assessmentQuarter, '')
+    assert.equal(blank.record.prDate, '2026-06-06', 'PR Date is not a PO Date')
+    assert.ok(blank.warnings.some((message) => /^Row 7:/.test(message) && /financial year and quarter/.test(message)))
+
+    const invalid = byRow.get(8)
+    assert.equal(invalid.record.poDate, null)
+    assert.ok(invalid.warnings.some((message) => /^Row 8:/.test(message) && /not a valid date/.test(message)))
+
+    const commit = await upload('/api/assessments/import/commit', buffer, 'qa-dates.xlsx', cookies.admin)
+    assert.equal(commit.status, 201)
+    assert.equal(commit.data.summary.imported, 7)
+    const unclassified = await api('/api/assessments?search=QA-DATE-6', { cookie: cookies.admin })
+    assert.equal(unclassified.data.total, 1)
+    assert.equal(unclassified.data.items[0].poDate, null)
+    assert.equal(unclassified.data.items[0].assessmentYear, 0)
+
+    const repeat = await upload('/api/assessments/import/commit', buffer, 'qa-dates.xlsx', cookies.admin)
+    assert.equal(repeat.status, 422)
+  })
+})
+
 describe('software (SAM)', () => {
   test('empty register returns zero statistics and filter metadata', async () => {
     const result = await api('/api/software', { cookie: cookies.admin })
@@ -826,15 +917,41 @@ describe('software (SAM)', () => {
     assert.ok(result.data.filters.licenceTypes.length > 0)
   })
 
-  test('software validation rejects missing name/dates and reversed dates', async () => {
-    const missing = await api('/api/software', { method: 'POST', cookie: cookies.admin, body: {} })
-    assert.equal(missing.status, 422)
+  test('software accepts records with no fields filled in', async () => {
+    const empty = await api('/api/software', { method: 'POST', cookie: cookies.admin, body: {} })
+    assert.equal(empty.status, 201)
+    assert.equal(empty.data.item.name, null)
+    assert.equal(empty.data.item.vendorName, null)
+    assert.equal(empty.data.item.softwareStatus, null)
+    assert.equal(empty.data.item.purchasedDate, null)
+    assert.equal(empty.data.item.expiryDate, null)
+
+    const onlyName = await api('/api/software', { method: 'POST', cookie: cookies.admin, body: { name: 'Only Name' } })
+    assert.equal(onlyName.status, 201)
+    assert.equal(onlyName.data.item.name, 'Only Name')
+    assert.equal(onlyName.data.item.expiryDate, null)
+
+    const onlyVendor = await api('/api/software', { method: 'POST', cookie: cookies.admin, body: { vendorName: 'Only Vendor' } })
+    assert.equal(onlyVendor.status, 201)
+    assert.equal(onlyVendor.data.item.name, null)
+    assert.equal(onlyVendor.data.item.vendorName, 'Only Vendor')
+
+    const onlyStatus = await api('/api/software', { method: 'POST', cookie: cookies.admin, body: { softwareStatus: 'Suspended' } })
+    assert.equal(onlyStatus.status, 201)
+    assert.equal(onlyStatus.data.item.softwareStatus, 'Suspended')
+    assert.equal(onlyStatus.data.item.name, null)
+
     const reversed = await api('/api/software', {
       method: 'POST',
       cookie: cookies.admin,
       body: { name: 'QA Suite', purchasedDate: '2025-06-01', expiryDate: '2025-01-01' },
     })
     assert.equal(reversed.status, 422)
+
+    // Remove the incomplete records so the totals asserted below stay exact.
+    for (const item of [empty, onlyName, onlyVendor, onlyStatus]) {
+      await api(`/api/software/${item.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
+    }
   })
 
   test('creates and updates a software record with expiry state', async () => {
@@ -858,7 +975,7 @@ describe('software (SAM)', () => {
     const duplicate = await api('/api/software', {
       method: 'POST',
       cookie: cookies.admin,
-      body: { name: 'QA Suite', purchasedDate: '2025-01-01', expiryDate: '2030-01-01' },
+      body: { name: 'QA Suite', purchasedDate: '2025-01-01', expiryDate: '2030-01-01', vendorName: 'QA Analytics Pvt Ltd' },
     })
     assert.equal(duplicate.status, 409)
 
@@ -1001,9 +1118,103 @@ describe('software (SAM)', () => {
     assert.equal(commit.status, 200)
     assert.equal(commit.data.summary.imported, 1)
 
-    const listing = await api('/api/software?search=Unnamed%20software', { cookie: cookies.admin })
-    assert.equal(listing.data.items.length, 1)
-    assert.equal(listing.data.items[0].expiryDate, '')
+    const listing = await api('/api/software?search=QA%20Import%20Vendor', { cookie: cookies.admin })
+    const blank = listing.data.items.find((item) => item.name == null)
+    assert.ok(blank, 'the blank-name row is stored without a name')
+    assert.notEqual(blank.name, '-')
+    assert.equal(blank.expiryDate, null)
+    assert.equal(blank.purchasedDate, null)
+  })
+
+  test('SAM import accepts a row with every field blank', async () => {
+    // All five SAM values are empty; the row still exists because it carries a
+    // note, so it must import instead of being rejected as incomplete.
+    const buffer = samWorkbook([
+      ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date', 'Notes'],
+      ['', '', '', '', '', 'All SAM fields blank'],
+    ])
+    const preview = await upload('/api/software/import/preview', buffer, 'qa-sam-empty.xlsx', cookies.admin)
+    assert.equal(preview.status, 200)
+    assert.equal(preview.data.summary.ready, preview.data.summary.total)
+    assert.equal(preview.data.rows[0].valid, true)
+    assert.equal(preview.data.rows[0].values.name, null)
+    assert.equal(preview.data.rows[0].custom.Notes, 'All SAM fields blank')
+
+    const commit = await upload('/api/software/import/commit', buffer, 'qa-sam-empty.xlsx', cookies.admin)
+    assert.equal(commit.status, 200)
+    assert.equal(commit.data.summary.imported, 1)
+
+    const listing = await api('/api/software', { cookie: cookies.admin })
+    const emptyRow = listing.data.items.find((item) => !item.name && !item.vendorName && !item.expiryDate)
+    assert.ok(emptyRow, 'a completely blank row is stored as empty values')
+    assert.equal(emptyRow.name, null)
+    assert.equal(emptyRow.softwareStatus, null)
+
+    const pdf = await fetch(`${BASE}/api/software/${emptyRow.id}/pdf`, { headers: { Cookie: cookies.admin } })
+    assert.equal(pdf.status, 200)
+
+    const again = await upload('/api/software/import/commit', buffer, 'qa-sam-empty.xlsx', cookies.admin)
+    assert.equal(again.status, 422)
+
+    await api(`/api/software/${emptyRow.id}`, { method: 'DELETE', cookie: cookies.admin })
+    const fields = await api('/api/custom-fields?module=software', { cookie: cookies.admin })
+    for (const field of fields.data.items.filter((item) => item.label === 'Notes')) {
+      await api(`/api/custom-fields/${field.id}`, { method: 'DELETE', cookie: cookies.admin })
+    }
+  })
+
+  test('SAM custom columns persist values and stay optional', async () => {
+    const column = await api('/api/custom-fields', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { module: 'software', label: 'Cost Center', type: 'text' },
+    })
+    assert.equal(column.status, 201)
+    const key = column.data.item.key
+
+    const buffer = samWorkbook([
+      ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date', 'Cost Center'],
+      ['Costed App', 'QA Import Vendor', 'Active', '2025-03-01', '2026-03-01', 'CC-100'],
+      ['Costed App Two', '', '', '', '', ''],
+    ])
+    const preview = await upload('/api/software/import/preview', buffer, 'qa-sam-custom.xlsx', cookies.admin)
+    assert.equal(preview.status, 200)
+    assert.ok(preview.data.customColumns.some((entry) => entry.label === 'Cost Center'))
+    assert.equal(preview.data.rows[0].custom['Cost Center'], 'CC-100')
+    assert.equal(preview.data.rows[1].custom['Cost Center'], undefined)
+
+    const commit = await upload('/api/software/import/commit', buffer, 'qa-sam-custom.xlsx', cookies.admin)
+    assert.equal(commit.status, 200)
+    assert.equal(commit.data.summary.imported, 2)
+
+    const listing = await api('/api/software?search=Costed%20App', { cookie: cookies.admin })
+    const costed = listing.data.items.find((item) => item.name === 'Costed App')
+    const blankCost = listing.data.items.find((item) => item.name === 'Costed App Two')
+    assert.equal(costed.custom[key], 'CC-100')
+    assert.equal(blankCost.custom[key], undefined)
+
+    // Clearing the value stores nothing rather than a dash.
+    const edited = await api(`/api/software/${costed.id}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { custom: { [key]: '' } },
+    })
+    assert.equal(edited.status, 200)
+    assert.equal(edited.data.item.custom[key], undefined)
+
+    const withValue = await api(`/api/software/${blankCost.id}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { custom: { [key]: 'CC-200' }, name: '' },
+    })
+    assert.equal(withValue.status, 200)
+    assert.equal(withValue.data.item.name, null)
+    assert.equal(withValue.data.item.custom[key], 'CC-200')
+
+    // Clean up so later totals and column lists stay unchanged.
+    await api(`/api/software/${costed.id}`, { method: 'DELETE', cookie: cookies.admin })
+    await api(`/api/software/${blankCost.id}`, { method: 'DELETE', cookie: cookies.admin })
+    await api(`/api/custom-fields/${column.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
   })
 })
 
@@ -1151,6 +1362,737 @@ describe('vendor bulk deletion', () => {
   })
 })
 
+describe('recycle bin', () => {
+  let customColumn
+
+  test('a deleted assessment is snapshotted with its details and can be restored', async () => {
+    const column = await api('/api/custom-fields', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { module: 'assessments', label: 'QA Recycle Note', type: 'text' },
+    })
+    assert.equal(column.status, 201)
+    customColumn = column.data.item
+
+    const patched = await api(`/api/assessments/${assessmentId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: {
+        custom: { [customColumn.key]: 'stored value' },
+        periods: [{ kind: 'quarter', year: 2025, quarter: 'Q1', valueType: 'actual', amount: 111 }],
+      },
+    })
+    assert.equal(patched.status, 200)
+
+    const removed = await api(`/api/assessments/${assessmentId}`, { method: 'DELETE', cookie: cookies.admin })
+    assert.equal(removed.status, 200)
+    assert.ok(removed.data.recycleId)
+
+    const gone = await api('/api/assessments?search=qa-asset-1', { cookie: cookies.admin })
+    assert.equal(gone.data.total, 0)
+
+    const bin = await api('/api/recycle-bin?search=QA%20Laptop', { cookie: cookies.admin })
+    assert.equal(bin.status, 200)
+    const entry = bin.data.items.find((item) => item.id === removed.data.recycleId)
+    assert.ok(entry, 'deleted record appears in the recycle bin')
+    assert.equal(entry.module, 'assessments')
+    assert.equal(entry.recordId, assessmentId)
+    assert.ok(entry.deletedBy, 'the deleting user is recorded')
+    assert.ok(new Date(entry.expiresAt) - new Date(entry.deletedAt) === 72 * 60 * 60 * 1000)
+
+    const restored = await api(`/api/recycle-bin/${removed.data.recycleId}/restore`, { method: 'POST', cookie: cookies.admin })
+    assert.equal(restored.status, 200)
+    assert.equal(restored.data.restored, 1)
+
+    const found = await api(`/api/assessments/${assessmentId}`, { cookie: cookies.admin })
+    assert.equal(found.status, 200)
+    assert.equal(found.data.item.name, 'QA Laptop')
+    assert.equal(found.data.item.poDate, '2025-04-12')
+    assert.equal(found.data.item.custom[customColumn.key], 'stored value')
+    const q1 = found.data.item.periods.find((period) => period.kind === 'quarter' && period.quarter === 'Q1')
+    assert.equal(q1.amount, 111)
+
+    const readded = await api('/api/recycle-bin?search=QA%20Laptop', { cookie: cookies.admin })
+    assert.equal(readded.data.items.some((item) => item.id === removed.data.recycleId), false)
+  })
+
+  test('expired snapshots survive until the full 72 hours have elapsed', async () => {
+    const created = await api('/api/assessments', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { assetId: 'QA-EXPIRY-1', poDate: '2025-05-05' },
+    })
+    assert.equal(created.status, 201)
+    const removed = await api(`/api/assessments/${created.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
+    assert.equal(removed.status, 200)
+
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(path.join(dataDir, 'qa.db'))
+    const stillValid = db.prepare('SELECT expires_at FROM recycle_bin WHERE id = ?').get(removed.data.recycleId)
+    assert.ok(new Date(stillValid.expires_at).getTime() > Date.now())
+
+    // Move the expiry into the past, which is what the scheduled sweep sees.
+    const justExpired = new Date(Date.now() - 1000).toISOString()
+    db.prepare('UPDATE recycle_bin SET expires_at = ? WHERE id = ?').run(justExpired, removed.data.recycleId)
+
+    const hidden = await api('/api/recycle-bin', { cookie: cookies.admin })
+    assert.equal(hidden.data.items.some((item) => item.id === removed.data.recycleId), false)
+
+    const sweep = await api('/api/recycle-bin/purge-expired', { method: 'POST', cookie: cookies.admin })
+    assert.equal(sweep.status, 200)
+    assert.ok(sweep.data.deleted >= 1)
+    const remaining = db.prepare('SELECT COUNT(*) AS total FROM recycle_bin WHERE id = ?').get(removed.data.recycleId)
+    assert.equal(Number(remaining.total), 0)
+    db.close()
+  })
+
+  test('permanent deletion removes the snapshot and its linked rows', async () => {
+    const created = await api('/api/assessments', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { assetId: 'QA-PURGE-1', poDate: '2025-06-05', price: 10 },
+    })
+    assert.equal(created.status, 201)
+    const id = created.data.item.id
+    await api(`/api/assessments/${id}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: {
+        custom: { [customColumn.key]: 'purge me' },
+        periods: [{ kind: 'quarter', year: 2025, quarter: 'Q2', valueType: 'actual', amount: 55 }],
+      },
+    })
+    const removed = await api(`/api/assessments/${id}`, { method: 'DELETE', cookie: cookies.admin })
+    assert.equal(removed.status, 200)
+
+    const purged = await api(`/api/recycle-bin/${removed.data.recycleId}`, { method: 'DELETE', cookie: cookies.admin })
+    assert.equal(purged.status, 200)
+    assert.equal(purged.data.deleted, 1)
+
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(path.join(dataDir, 'qa.db'))
+    assert.equal(Number(db.prepare('SELECT COUNT(*) AS total FROM custom_values WHERE record_id = ?').get(id).total), 0)
+    assert.equal(Number(db.prepare('SELECT COUNT(*) AS total FROM assessment_periods WHERE record_id = ?').get(id).total), 0)
+    db.close()
+
+    const again = await api(`/api/recycle-bin/${removed.data.recycleId}`, { method: 'DELETE', cookie: cookies.admin })
+    assert.equal(again.status, 404)
+  })
+
+  after(() => {
+    if (customColumn) return api(`/api/custom-fields/${customColumn.id}`, { method: 'DELETE', cookie: cookies.admin })
+    return undefined
+  })
+})
+
+describe('budget excel export', () => {
+  let exportColumn
+
+  before(async () => {
+    const column = await api('/api/custom-fields', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { module: 'assessments', label: 'QA Export Cost', type: 'currency' },
+    })
+    assert.equal(column.status, 201)
+    exportColumn = column.data.item
+    const edited = await api(`/api/assessments/${assessmentId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { name: 'QA Laptop Edited', custom: { [exportColumn.key]: 42.5 } },
+    })
+    assert.equal(edited.status, 200)
+    assert.equal(edited.data.item.name, 'QA Laptop Edited')
+  })
+
+  async function download(query) {
+    const response = await fetch(`${BASE}/api/assessments/export?${query}`, {
+      headers: { Cookie: cookies.admin },
+    })
+    const buffer = Buffer.from(await response.arrayBuffer())
+    return { response, buffer }
+  }
+
+  test('exports every stored record with a Budget worksheet', async () => {
+    const { response, buffer } = await download('scope=all')
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type'), /spreadsheetml/)
+    const total = (await api('/api/assessments', { cookie: cookies.admin })).data.total
+    assert.equal(Number(response.headers.get('x-record-count')), total)
+
+    const book = XLSX.read(buffer, { cellDates: true })
+    assert.deepEqual(book.SheetNames, ['Budget'])
+    const rows = XLSX.utils.sheet_to_json(book.Sheets.Budget, { defval: null })
+    assert.equal(rows.length, total)
+    assert.ok(Object.keys(rows[0]).includes('Asset Name'))
+    assert.ok(Object.keys(rows[0]).includes('Purchase Price'))
+    assert.ok(Object.keys(rows[0]).includes('QA Export Cost'))
+
+    const exported = rows.find((row) => row['Asset ID'] === 'QA-ASSET-1')
+    assert.ok(exported)
+    assert.equal(exported['Asset Name'], 'QA Laptop Edited')
+    assert.equal(typeof exported['Purchase Price'], 'number')
+    assert.equal(exported['Purchase Price'], 125000)
+    assert.equal(typeof exported['QA Export Cost'], 'number')
+    assert.equal(exported['QA Export Cost'], 42.5)
+    // The cell is a real Excel date; its display (w) is the stored calendar day.
+    assert.ok(exported['PO Date'] instanceof Date)
+    const formatted = XLSX.utils.sheet_to_json(book.Sheets.Budget, { defval: null, raw: false })
+    const formattedRow = formatted.find((row) => row['Asset ID'] === 'QA-ASSET-1')
+    assert.equal(formattedRow['PO Date'], '2025-04-12')
+
+    const identities = rows.map((row) => `${row['Asset ID'] ?? ''}|${row['Project ID'] ?? ''}|${row['Asset Name'] ?? ''}`)
+    assert.equal(new Set(identities).size, identities.length, 'export contains no duplicate rows')
+  })
+
+  test('exports only the selected records', async () => {
+    const second = await api('/api/assessments', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { assetId: 'QA-EXPORT-2', poDate: '2025-07-07', price: 5 },
+    })
+    assert.equal(second.status, 201)
+    const ids = [assessmentId, second.data.item.id]
+    const { response, buffer } = await download(`scope=selected&ids=${ids.join(',')}`)
+    assert.equal(response.status, 200)
+    assert.equal(Number(response.headers.get('x-record-count')), 2)
+    const rows = XLSX.utils.sheet_to_json(XLSX.read(buffer, { cellDates: true }).Sheets.Budget, { defval: null })
+    assert.deepEqual(rows.map((row) => row['Asset ID']).sort(), ['QA-ASSET-1', 'QA-EXPORT-2'])
+
+    const empty = await download('scope=selected')
+    assert.equal(empty.response.status, 422)
+  })
+
+  test('exports the filtered result set', async () => {
+    const { response, buffer } = await download('scope=filtered&search=QA-ASSET-1')
+    assert.equal(response.status, 200)
+    assert.equal(Number(response.headers.get('x-record-count')), 1)
+    const rows = XLSX.utils.sheet_to_json(XLSX.read(buffer, { cellDates: true }).Sheets.Budget, { defval: null })
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]['Asset ID'], 'QA-ASSET-1')
+
+    const none = await download('scope=filtered&search=no-such-record-xyz')
+    assert.equal(none.response.status, 404)
+  })
+
+  test('export requires a session', async () => {
+    const response = await fetch(`${BASE}/api/assessments/export?scope=all`)
+    assert.equal(response.status, 401)
+  })
+
+  after(() => {
+    if (exportColumn) return api(`/api/custom-fields/${exportColumn.id}`, { method: 'DELETE', cookie: cookies.admin })
+    return undefined
+  })
+})
+
+describe('role-based access control matrix', () => {
+  let rbacManagerCookie
+  let rbacUserCookie
+  let tempAssessment
+  let tempVendor
+  let tempSoftware
+  let tempRecycleId
+
+  before(async () => {
+    for (const account of [
+      { name: 'RBAC Manager', email: 'qa-rbac-manager@brillo.test', password: 'RbacManager1', role: 'manager' },
+      { name: 'RBAC User', email: 'qa-rbac-user@brillo.test', password: 'RbacUserPass1', role: 'user' },
+    ]) {
+      const created = await api('/api/users', { method: 'POST', cookie: cookies.admin, body: account })
+      assert.equal(created.status, 201)
+    }
+    rbacManagerCookie = (await signIn('qa-rbac-manager@brillo.test', 'RbacManager1')).cookie
+    rbacUserCookie = (await signIn('qa-rbac-user@brillo.test', 'RbacUserPass1')).cookie
+    assert.ok(rbacManagerCookie && rbacUserCookie)
+
+    tempAssessment = await api('/api/assessments', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { assetId: 'QA-RBAC-1', poDate: '2025-03-03' },
+    })
+    assert.equal(tempAssessment.status, 201)
+    tempVendor = await api('/api/vendors', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { name: 'QA RBAC Vendor', city: 'Pune', country: 'India' },
+    })
+    assert.equal(tempVendor.status, 201)
+    tempSoftware = await api('/api/software', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { name: 'QA RBAC Software', vendorName: 'QA RBAC Vendor' },
+    })
+    assert.equal(tempSoftware.status, 201)
+
+    const binSource = await api('/api/assessments', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { assetId: 'QA-RBAC-BIN', poDate: '2025-03-04' },
+    })
+    const deleted = await api(`/api/assessments/${binSource.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
+    tempRecycleId = deleted.data.recycleId
+    assert.ok(tempRecycleId)
+  })
+
+  test('every role can read the registers and analytics', async () => {
+    const reads = [
+      '/api/assessments',
+      '/api/vendors',
+      '/api/software',
+      '/api/analytics',
+      '/api/dataset',
+      '/api/financial/summary',
+      '/api/exports/counts',
+      '/api/custom-fields?module=assessments',
+    ]
+    for (const cookie of [rbacManagerCookie, rbacUserCookie]) {
+      for (const path of reads) {
+        const result = await api(path, { cookie })
+        assert.equal(result.status, 200, `${path} should be readable`)
+      }
+    }
+  })
+
+  test('manager and standard user are refused every write endpoint', async () => {
+    const assessmentId = tempAssessment.data.item.id
+    const softwareId = tempSoftware.data.item.id
+    const vendorId = tempVendor.data.item.id
+    const column = await api('/api/custom-fields', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { module: 'assessments', label: 'QA RBAC Column', type: 'text' },
+    })
+    assert.equal(column.status, 201)
+
+    const attempts = [
+      ['POST', '/api/assessments', { assetId: 'NOPE-1', poDate: '2025-01-01' }],
+      ['PATCH', `/api/assessments/${assessmentId}`, { name: 'Hacked' }],
+      ['DELETE', `/api/assessments/${assessmentId}`, undefined],
+      ['POST', '/api/assessments/bulk-delete', { ids: [assessmentId] }],
+      ['POST', '/api/vendors', { name: 'Nope Vendor' }],
+      ['PATCH', `/api/vendors/${vendorId}`, { name: 'Nope' }],
+      ['DELETE', `/api/vendors/${vendorId}`, undefined],
+      ['POST', '/api/software', { name: 'Nope' }],
+      ['PATCH', `/api/software/${softwareId}`, { name: 'Nope' }],
+      ['DELETE', `/api/software/${softwareId}`, undefined],
+      ['POST', '/api/custom-fields', { label: 'Nope column' }],
+      ['PATCH', `/api/custom-fields/${column.data.item.id}`, { label: 'Nope' }],
+      ['DELETE', `/api/custom-fields/${column.data.item.id}`, undefined],
+      ['POST', '/api/users', { name: 'Nope', email: 'nope-rbac@brillo.test', password: 'NopePass1', role: 'admin' }],
+      ['POST', '/api/admin/clear-data', { confirm: 'CLEAR' }],
+      ['GET', '/api/users', undefined],
+      ['GET', '/api/recycle-bin', undefined],
+      ['POST', `/api/recycle-bin/${tempRecycleId}/restore`, undefined],
+      ['POST', '/api/recycle-bin/bulk-restore', { ids: [tempRecycleId] }],
+      ['DELETE', `/api/recycle-bin/${tempRecycleId}`, undefined],
+      ['POST', '/api/recycle-bin/purge-expired', undefined],
+      ['GET', '/api/audit', undefined],
+      ['GET', '/api/assessments/imports', undefined],
+    ]
+
+    for (const cookie of [rbacManagerCookie, rbacUserCookie]) {
+      for (const [method, path, body] of attempts) {
+        const result = await api(path, { method, cookie, body })
+        assert.equal(result.status, 403, `${method} ${path} should be 403 for a non-admin`)
+      }
+    }
+
+    // The same requests succeed for the administrator, so the 403s above are
+    // authorization, not a broken route.
+    const allowed = await api(`/api/assessments/${assessmentId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { name: 'QA RBAC Renamed' },
+    })
+    assert.equal(allowed.status, 200)
+    assert.equal(allowed.data.item.name, 'QA RBAC Renamed')
+    const restored = await api(`/api/recycle-bin/${tempRecycleId}/restore`, { method: 'POST', cookie: cookies.admin })
+    assert.equal(restored.status, 200)
+    await api(`/api/custom-fields/${column.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
+  })
+
+  test('imports and bulk exports are refused for non-admins', async () => {
+    const buffer = workbook([
+      ['Asset ID', 'PO Date', 'Asset Name'],
+      ['QA-RBAC-IMPORT', '2025-02-02', 'RBAC import attempt'],
+    ])
+    for (const cookie of [rbacManagerCookie, rbacUserCookie]) {
+      const assessmentImport = await upload('/api/assessments/import/preview', buffer, 'rbac.xlsx', cookie)
+      assert.equal(assessmentImport.status, 403)
+      const softwareImport = await upload('/api/software/import/preview', buffer, 'rbac.xlsx', cookie)
+      assert.equal(softwareImport.status, 403)
+      const excelPreview = await upload('/api/excel/preview', buffer, 'rbac.xlsx', cookie)
+      assert.equal(excelPreview.status, 403)
+      const excelCommit = await upload('/api/excel/commit', buffer, 'rbac.xlsx', cookie)
+      assert.equal(excelCommit.status, 403)
+    }
+    const zip = await api('/api/exports/zip', { method: 'POST', cookie: rbacUserCookie, body: { module: 'assessments', ids: [assessmentId] } })
+    // PDF/ZIP export is a read operation, so a read-only account may use it.
+    assert.equal(zip.status, 200)
+  })
+
+  test('a read-only account cannot promote itself through the API', async () => {
+    const before = await api('/api/auth/me', { cookie: rbacUserCookie })
+    assert.equal(before.data.user.role, 'user')
+    const attempt = await api('/api/auth/profile', {
+      method: 'PATCH',
+      cookie: rbacUserCookie,
+      body: { name: 'RBAC User', role: 'admin', email: 'takeover@brillo.test' },
+    })
+    assert.equal(attempt.status, 200)
+    const after = await api('/api/auth/me', { cookie: rbacUserCookie })
+    assert.equal(after.data.user.role, 'user')
+    assert.notEqual(after.data.user.email, 'takeover@brillo.test')
+
+    const users = await api('/api/users', { method: 'PATCH', cookie: rbacUserCookie, body: { role: 'admin' } })
+    assert.equal(users.status, 403)
+  })
+
+  after(async () => {
+    for (const path of [`/api/assessments/${tempAssessment.data.item.id}`, `/api/vendors/${tempVendor.data.item.id}`, `/api/software/${tempSoftware.data.item.id}`]) {
+      await api(path, { method: 'DELETE', cookie: cookies.admin })
+    }
+    const bin = await api('/api/recycle-bin?pageSize=200', { cookie: cookies.admin })
+    for (const item of bin.data.items.filter((entry) => /QA RBAC/.test(entry.label))) {
+      await api(`/api/recycle-bin/${item.id}`, { method: 'DELETE', cookie: cookies.admin })
+    }
+    const users = await api('/api/users', { cookie: cookies.admin })
+    for (const account of users.data.items.filter((entry) => /qa-rbac-/.test(entry.email))) {
+      await api(`/api/users/${account.id}`, { method: 'DELETE', cookie: cookies.admin })
+    }
+  })
+})
+
+describe('security probes', () => {
+  test('no password hash is ever returned', async () => {
+    const users = await api('/api/users', { cookie: cookies.admin })
+    const serialized = JSON.stringify(users.data)
+    assert.equal(/\$2[aby]\$/.test(serialized), false)
+    assert.equal(serialized.includes('password_hash'), false)
+    const me = await api('/api/auth/me', { cookie: cookies.admin })
+    assert.equal(JSON.stringify(me.data).includes('password'), false)
+    const login = await signIn('qa-admin@brillo.test', 'QaAdminPass1')
+    assert.equal(JSON.stringify(login.data).includes('password'), false)
+    assert.equal(JSON.stringify(login.data).includes('token'), false)
+  })
+
+  test('cross-origin requests receive no CORS grant', async () => {
+    const response = await fetch(`${BASE}/api/health`, { headers: { Origin: 'https://evil.example' } })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('access-control-allow-origin'), null)
+    assert.equal(response.headers.get('access-control-allow-credentials'), null)
+  })
+
+  test('audit trail is administrator-only', async () => {
+    const admin = await api('/api/audit', { cookie: cookies.admin })
+    assert.equal(admin.status, 200)
+    const anonymous = await api('/api/audit')
+    assert.equal(anonymous.status, 401)
+  })
+
+  test('a malicious custom-column name cannot alter the schema', async () => {
+    const label = 'x"); DROP TABLE users;--'
+    const created = await api('/api/custom-fields', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { module: 'assessments', label, type: 'text' },
+    })
+    assert.equal(created.status, 201)
+    const users = await api('/api/users', { cookie: cookies.admin })
+    assert.equal(users.status, 200)
+    assert.ok(users.data.items.length >= 1)
+    await api(`/api/custom-fields/${created.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
+  })
+
+  test('script markup is stored as text, never interpreted by the API', async () => {
+    const payload = '<script>alert("qa")</script>'
+    const created = await api('/api/assessments', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { assetId: 'QA-XSS-1', poDate: '2025-01-15', name: payload },
+    })
+    assert.equal(created.status, 201)
+    const fetched = await api(`/api/assessments/${created.data.item.id}`, { cookie: cookies.admin })
+    assert.equal(fetched.data.item.name, payload)
+    const removed = await api(`/api/assessments/${created.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
+    const purged = await api(`/api/recycle-bin/${removed.data.recycleId}`, { method: 'DELETE', cookie: cookies.admin })
+    assert.equal(purged.status, 200)
+  })
+
+  test('a traversal-style upload name cannot escape the upload directory', async () => {
+    const buffer = workbook([
+      ['Asset ID', 'PO Date'],
+      ['QA-TRAVERSAL-1', '2025-02-02'],
+    ])
+    const result = await upload('/api/assessments/import/preview', buffer, '../../evil.xlsx', cookies.admin)
+    assert.ok([200, 422].includes(result.status), `unexpected status ${result.status}`)
+    assert.notEqual(result.status, 500)
+  })
+
+  test('unknown ids and malformed updates fail cleanly', async () => {
+    const missing = '3fa85f64-5717-4562-b3fc-2c963f66afa6'
+    const patch = await api(`/api/assessments/${missing}`, { method: 'PATCH', cookie: cookies.admin, body: { name: 'x' } })
+    assert.equal(patch.status, 404)
+    const remove = await api(`/api/vendors/${missing}`, { method: 'DELETE', cookie: cookies.admin })
+    assert.equal(remove.status, 404)
+    const wrongType = await api(`/api/assessments/${assessmentId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { custom: 'not-an-object' },
+    })
+    assert.ok([200, 422].includes(wrongType.status))
+  })
+})
+
+describe('Excel import robustness', () => {
+  test('handles reordered, unknown, unicode and invalid columns without corrupting data', async () => {
+    const headers = ['Description', 'Qty', 'Unknown Extra', 'Asset ID', 'PO Date', 'Purchase Amount', 'Assigned To', 'Serial Number']
+    const rows = [headers]
+    for (let index = 1; index <= 25; index += 1) {
+      rows.push([
+        `QA bulk import row ${index} — ünïcode ✓`,
+        2,
+        `extra-${index}`,
+        `QA-BULK-${index}`,
+        '2025-06-15',
+        1000 + index,
+        `Employee ${index}`,
+        `QA-BULK-SN-${index}`,
+      ])
+    }
+    rows.push(['Bad date row', 1, '', 'QA-BULK-BADDATE', 'not-a-date', 500, '', 'QA-BULK-SN-BAD1'])
+    rows.push(['Bad number row', 1, '', 'QA-BULK-BADNUM', '2025-06-16', 'not-a-number', '', 'QA-BULK-SN-BAD2'])
+    rows.push(['Duplicate row', 2, '', 'QA-BULK-1', '2025-06-15', 1001, 'Employee 1', 'QA-BULK-SN-1'])
+    rows.push(['Very long description ' + 'x'.repeat(300), 1, '', 'QA-BULK-LONG', '2025-06-17', 42, '', 'QA-BULK-LONG-SN'])
+    const buffer = workbook(rows)
+
+    const preview = await upload('/api/assessments/import/preview', buffer, 'qa-bulk.xlsx', cookies.admin)
+    assert.equal(preview.status, 200)
+    assert.ok(preview.data.summary.total >= 29)
+    assert.ok(preview.data.summary.valid >= 26)
+    assert.ok(preview.data.summary.invalid >= 1)
+    assert.ok((preview.data.extraColumns || []).includes('Unknown Extra'))
+    assert.ok(preview.data.mapping.os !== undefined || preview.data.mapping.memo !== undefined)
+
+    const commit = await upload('/api/assessments/import/commit', buffer, 'qa-bulk.xlsx', cookies.admin)
+    assert.ok([200, 201].includes(commit.status), `unexpected commit status ${commit.status}`)
+    assert.ok(commit.data.summary.imported >= 26)
+
+    const unicode = await api('/api/assessments?search=QA-BULK-7', { cookie: cookies.admin })
+    // The sheet's Description column maps to the memo field, not the name.
+    assert.ok(unicode.data.items.some((item) => item.memo && item.memo.includes('ünïcode ✓')))
+    const long = await api('/api/assessments?search=QA-BULK-LONG', { cookie: cookies.admin })
+    assert.ok(long.data.items.some((item) => item.memo && item.memo.length > 250))
+    const custom = await api('/api/custom-fields?module=assessments', { cookie: cookies.admin })
+    assert.ok(custom.data.items.some((column) => column.label === 'Unknown Extra'))
+
+    // A repeated upload is recognised as already imported and writes nothing.
+    const beforeRepeat = (await api('/api/assessments?search=QA-BULK&pageSize=200', { cookie: cookies.admin })).data.total
+    const repeat = await upload('/api/assessments/import/commit', buffer, 'qa-bulk.xlsx', cookies.admin)
+    assert.equal(repeat.status, 422)
+    assert.match(repeat.data.error, /Nothing could be imported/i)
+    const afterRepeat = (await api('/api/assessments?search=QA-BULK&pageSize=200', { cookie: cookies.admin })).data.total
+    assert.equal(afterRepeat, beforeRepeat)
+
+    // Clean up every row this test created.
+    for (let index = 1; index <= 25; index += 1) {
+      const found = await api(`/api/assessments?search=QA-BULK-${index}`, { cookie: cookies.admin })
+      for (const item of found.data.items.filter((entry) => entry.assetId === `QA-BULK-${index}`)) {
+        await api(`/api/assessments/${item.id}`, { method: 'DELETE', cookie: cookies.admin })
+      }
+    }
+    for (const assetId of ['QA-BULK-BADDATE', 'QA-BULK-BADNUM', 'QA-BULK-LONG']) {
+      const found = await api(`/api/assessments?search=${assetId}`, { cookie: cookies.admin })
+      for (const item of found.data.items) await api(`/api/assessments/${item.id}`, { method: 'DELETE', cookie: cookies.admin })
+    }
+    const bin = await api('/api/recycle-bin?pageSize=200', { cookie: cookies.admin })
+    for (const item of bin.data.items.filter((entry) => /QA bulk|Bad |Very long|Duplicate/.test(entry.label))) {
+      await api(`/api/recycle-bin/${item.id}`, { method: 'DELETE', cookie: cookies.admin })
+    }
+    const columns = await api('/api/custom-fields?module=assessments', { cookie: cookies.admin })
+    for (const column of columns.data.items.filter((entry) => entry.label === 'Unknown Extra')) {
+      await api(`/api/custom-fields/${column.id}`, { method: 'DELETE', cookie: cookies.admin })
+    }
+  })
+})
+
+describe('PDF exports', () => {
+  test('a single assessment PDF is a real document', async () => {
+    const response = await fetch(`${BASE}/api/assessments/${assessmentId}/pdf`, { headers: { Cookie: cookies.admin } })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type'), /application\/pdf/)
+    assert.match(response.headers.get('content-disposition'), /\.pdf/i)
+    const buffer = Buffer.from(await response.arrayBuffer())
+    assert.ok(buffer.length > 1000)
+    assert.equal(buffer.subarray(0, 4).toString('ascii'), '%PDF')
+  })
+
+  test('bulk PDF export returns one entry per selected record', async () => {
+    const response = await fetch(`${BASE}/api/exports/zip`, {
+      method: 'POST',
+      headers: { Cookie: cookies.admin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ module: 'assessments', ids: [assessmentId] }),
+    })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type'), /zip/)
+    assert.equal(response.headers.get('x-record-count'), '1')
+    const buffer = Buffer.from(await response.arrayBuffer())
+    assert.equal(buffer.subarray(0, 2).toString('ascii'), 'PK')
+    assert.ok(buffer.length > 1000)
+  })
+
+  test('PDF and ZIP downloads require a session', async () => {
+    const pdf = await fetch(`${BASE}/api/assessments/${assessmentId}/pdf`)
+    assert.equal(pdf.status, 401)
+    const zip = await fetch(`${BASE}/api/exports/zip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ module: 'assessments', ids: [assessmentId] }),
+    })
+    assert.equal(zip.status, 401)
+  })
+})
+
+describe('Budget edit field mapping', () => {
+  const FULL = {
+    department: 'Finance',
+    costType: 'CAPEX',
+    projectId: 'PRJ-QA-1',
+    projectName: 'QA Project One',
+    category: 'Infrastructure',
+    memo: 'QA memo one',
+    bau: 'No',
+    vendorName: 'QA Vendor One',
+    remarks: 'QA remarks one',
+    costQ1: 1000,
+    costQ2: 2000,
+    costQ3: 3000,
+    costQ4: 4000,
+    totalBudgetFy: 10000,
+    spendFy: 6000,
+    savings: 500,
+    excess: 250,
+    po: 'PO-QA-EDIT',
+    poDate: '2026-04-15',
+    pr: 'PR-QA-EDIT',
+    prDate: '2026-03-20',
+  }
+
+  let id
+
+  test('an imported-style record keeps every standard value on the matching property', async () => {
+    const created = await api('/api/assessments', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { ...FULL, assetId: 'QA-EDIT-ASSET', brand: 'KeepMe' },
+    })
+    assert.equal(created.status, 201)
+    id = created.data.item.id
+    for (const [key, expected] of Object.entries(FULL)) {
+      if (key === 'poDate') assert.equal(created.data.item[key], '2026-04-15')
+      else assert.equal(created.data.item[key], expected, `${key} should round-trip`)
+    }
+    // Identity is intentional; the Budget form must never send these.
+    assert.equal(created.data.item.assetId, 'QA-EDIT-ASSET')
+    assert.equal(created.data.item.brand, 'KeepMe')
+  })
+
+  test('PATCH writes each Budget field to its own column without cross-contamination', async () => {
+    const update = {
+      department: 'Finance Ops',
+      projectId: 'PRJ-QA-2',
+      projectName: 'QA Project Two',
+      memo: 'QA memo two',
+      remarks: 'QA remarks two',
+      vendorName: 'QA Vendor Two',
+      costQ1: 11,
+      costQ2: 22,
+      costQ3: 33,
+      costQ4: 44,
+      totalBudgetFy: 110,
+      spendFy: 55,
+      savings: 12,
+      excess: 7,
+      po: 'PO-QA-2',
+      poDate: '2026-05-05',
+      pr: 'PR-QA-2',
+      prDate: '2026-06-06',
+    }
+    const patched = await api(`/api/assessments/${id}`, { method: 'PATCH', cookie: cookies.admin, body: update })
+    assert.equal(patched.status, 200)
+    for (const [key, expected] of Object.entries(update)) {
+      assert.equal(patched.data.item[key], expected, `${key} must map to itself`)
+    }
+    // Distinct fields must never be confused with their neighbours.
+    assert.notEqual(patched.data.item.projectId, patched.data.item.projectName)
+    assert.notEqual(patched.data.item.memo, patched.data.item.remarks)
+    assert.notEqual(patched.data.item.poDate, patched.data.item.prDate)
+    assert.notEqual(patched.data.item.costQ1, patched.data.item.totalBudgetFy)
+    assert.notEqual(patched.data.item.spendFy, patched.data.item.totalBudgetFy)
+
+    const reread = await api(`/api/assessments/${id}`, { cookie: cookies.admin })
+    assert.equal(reread.data.item.projectName, 'QA Project Two')
+    // Fields outside the Budget form are preserved by an omitted-key PATCH.
+    assert.equal(reread.data.item.assetId, 'QA-EDIT-ASSET')
+    assert.equal(reread.data.item.brand, 'KeepMe')
+  })
+
+  test('empty optional fields stay editable and unrelated columns are untouched', async () => {
+    const cleared = await api(`/api/assessments/${id}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { remarks: null, prDate: null, costQ4: null, bau: '' },
+    })
+    assert.equal(cleared.status, 200)
+    assert.equal(cleared.data.item.remarks, null)
+    assert.equal(cleared.data.item.prDate, null)
+    assert.equal(cleared.data.item.costQ4, null)
+    assert.equal(cleared.data.item.projectId, 'PRJ-QA-2')
+    assert.equal(cleared.data.item.poDate, '2026-05-05')
+  })
+
+  test('Cost Q1–Q4 stay in sync with the year-wise quarter columns', async () => {
+    const synced = await api(`/api/assessments/${id}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { costQ2: 7777 },
+    })
+    assert.equal(synced.status, 200)
+    const q2 = synced.data.item.periods.find((period) => period.kind === 'quarter' && period.quarter === 'Q2' && period.year === 2026)
+    assert.equal(q2?.amount, 7777)
+
+    const cleared = await api(`/api/assessments/${id}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { costQ3: null },
+    })
+    const q3 = cleared.data.item.periods.find((period) => period.kind === 'quarter' && period.quarter === 'Q3' && period.year === 2026)
+    assert.equal(q3, undefined)
+    assert.equal(cleared.data.item.costQ3, null)
+  })
+
+  test('Excel export reflects the edited Budget values', async () => {
+    const fresh = await signIn('qa-admin@brillo.test', 'QaAdminPass1')
+    assert.equal(fresh.status, 200)
+    const response = await fetch(`${BASE}/api/assessments/export?scope=selected&ids=${id}`, { headers: { Cookie: fresh.cookie } })
+    assert.equal(response.status, 200)
+    const book = XLSX.read(Buffer.from(await response.arrayBuffer()), { type: 'buffer' })
+    const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, raw: false })
+    const headerIndex = rows.findIndex((row) => row.some((cell) => String(cell).trim() === 'Project ID'))
+    assert.ok(headerIndex >= 0)
+    const headers = rows[headerIndex].map((cell) => String(cell).trim())
+    const data = rows[headerIndex + 1]
+    const cell = (label) => data[headers.indexOf(label)]
+    assert.equal(cell('Project ID'), 'PRJ-QA-2')
+    assert.equal(cell('Project Name'), 'QA Project Two')
+    assert.equal(cell('Memo Header / Description'), 'QA memo two')
+    assert.equal(cell('Vendor'), 'QA Vendor Two')
+    assert.equal(Number(String(cell('Cost Q1')).replace(/[^0-9.-]/g, '')), 11)
+    assert.equal(Number(String(cell('Total Budget FY')).replace(/[^0-9.-]/g, '')), 110)
+  })
+})
+
 describe('destructive admin endpoint', () => {
   test('clear-data requires confirmation and admin rights', async () => {
     const wrong = await api('/api/admin/clear-data', { method: 'POST', cookie: cookies.admin, body: { confirm: 'no' } })
@@ -1173,6 +2115,12 @@ describe('destructive admin endpoint', () => {
     assert.equal(software.data.summary.total, 0)
     const users = await api('/api/users', { cookie: cookies.admin })
     assert.ok(users.data.items.some((entry) => entry.email === 'qa-admin@brillo.test'))
+
+    // A destructive wipe must leave an audit trail that survives the deletion.
+    const audit = await api('/api/audit?module=admin&action=clear-data', { cookie: cookies.admin })
+    assert.equal(audit.status, 200)
+    assert.ok(audit.data.items.length >= 1)
+    assert.match(audit.data.items[0].label, /Clear/i)
   })
 })
 
