@@ -7,7 +7,7 @@ import { one, query, tx } from '../db.js'
 import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
 import { recordDeletion } from '../lib/recycleBin.js'
-import { renderSoftwarePdf, softwareFilename } from '../lib/recordPdf.js'
+import { renderSoftwarePdf, renderSoftwareRecordsPdf, softwareFilename } from '../lib/recordPdf.js'
 import { LICENCE_TYPES, SOFTWARE_STATUSES, normalizeSoftware, withExpiry } from '../lib/software.js'
 import {
   createCustomColumn,
@@ -239,6 +239,149 @@ router.get('/', async (req, res, next) => {
         licenceTypes: LICENCE_TYPES,
       },
     })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.get('/export', async (req, res, next) => {
+  try {
+    const format = String(req.query.format || 'xlsx').toLowerCase()
+    if (!['xlsx', 'ods', 'pdf'].includes(format)) throw new HttpError(422, 'Choose Excel (.xlsx), OpenDocument (.ods), or PDF (.pdf)')
+
+    const clauses = []
+    const params = []
+    const search = String(req.query.search || '').trim().toLowerCase()
+    if (search) {
+      clauses.push("(LOWER(s.name) LIKE ? OR LOWER(COALESCE(s.vendor_name, '')) LIKE ?)")
+      const like = `%${search}%`
+      params.push(like, like)
+    }
+    if (req.query.softwareStatus) {
+      clauses.push("LOWER(COALESCE(s.software_status, '')) = ?")
+      params.push(String(req.query.softwareStatus).trim().toLowerCase())
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+    const order = SORTS[String(req.query.sort || '')] || SORTS['expiry-asc']
+    const rows = await query(
+      `SELECT s.* FROM software_assets s ${where} ORDER BY ${order}`,
+      params,
+    )
+    const items = rows.map((row) => shape(row, new Date()))
+    const customColumns = await listCustomColumns('software')
+    const customValues = await customValuesForRecords(items.map((item) => item.id), 'software')
+    const allColumns = [
+      { key: 'name', label: 'Software Name', type: 'text' },
+      { key: 'vendorName', label: 'Software Vendor', type: 'text' },
+      { key: 'softwareStatus', label: 'Software Status', type: 'text' },
+      { key: 'purchasedDate', label: 'Purchase Date', type: 'date' },
+      { key: 'expiryDate', label: 'Expire Date', type: 'date' },
+      ...customColumns.map((column) => ({
+        key: `custom|${column.key}`,
+        label: column.label,
+        type: column.type,
+        customKey: column.key,
+      })),
+    ]
+    const requestedKeys = req.query.columnKeys == null
+      ? null
+      : [...new Set(String(req.query.columnKeys).split(',').map((key) => key.trim()).filter(Boolean))]
+    if (requestedKeys && !requestedKeys.length) throw new HttpError(422, 'Choose at least one SAM column to download')
+    if (requestedKeys?.length > 1000) throw new HttpError(422, 'Download at most 1000 SAM columns at a time')
+    const columnByKey = new Map(allColumns.map((column) => [column.key, column]))
+    const exportColumns = requestedKeys
+      ? requestedKeys.map((key) => {
+          const column = columnByKey.get(key)
+          if (!column) throw new HttpError(422, 'A selected SAM column is no longer available')
+          return column
+        })
+      : allColumns
+    const valueFor = (item, column) =>
+      column.customKey
+        ? customValues[item.id]?.[column.customKey] ?? ''
+        : item[column.key] ?? ''
+    const excelValueFor = (value, type) => {
+      if (value == null || String(value).trim() === '') return ''
+      if (type === 'date') return excelDateSerial(value) ?? String(value)
+      if (['number', 'currency', 'percentage'].includes(type)) return excelNumber(value) ?? String(value)
+      if (type === 'boolean') {
+        const normalized = String(value).trim().toLowerCase()
+        return ['1', 'true', 'yes', 'y'].includes(normalized) ? 'Yes' : 'No'
+      }
+      return String(value)
+    }
+    const pdfValueFor = (value, type) => {
+      if (value == null || String(value).trim() === '') return ''
+      if (type === 'currency') {
+        const number = excelNumber(value)
+        if (number != null) {
+          return new Intl.NumberFormat('en-IN', {
+            style: 'currency',
+            currency: 'INR',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }).format(number)
+        }
+      }
+      if (type === 'boolean') {
+        const normalized = String(value).trim().toLowerCase()
+        if (['1', 'true', 'yes', 'y'].includes(normalized)) return 'Yes'
+        if (['0', 'false', 'no', 'n'].includes(normalized)) return 'No'
+      }
+      return String(value)
+    }
+    const headers = exportColumns.map((column) => column.label)
+    const rawData = items.map((item) => exportColumns.map((column) => valueFor(item, column)))
+    const data = rawData.map((row) =>
+      row.map((value, index) => excelValueFor(value, exportColumns[index].type)),
+    )
+
+    if (format === 'pdf') {
+      const pdfData = rawData.map((row) =>
+        row.map((value, index) => pdfValueFor(value, exportColumns[index].type)),
+      )
+      const buffer = await renderSoftwareRecordsPdf(headers, pdfData)
+      const filename = `SAM_Software_Records_${new Date().toISOString().slice(0, 10)}.pdf`
+      res.set('Content-Type', 'application/pdf')
+      res.set('Cache-Control', 'private, no-store')
+      res.set('Content-Disposition', `attachment; filename="${filename}"`)
+      res.set('X-Record-Count', String(data.length))
+      res.set('Content-Length', String(buffer.length))
+      return res.send(buffer)
+    }
+
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...data])
+    const types = exportColumns.map((column) => column.type)
+    for (let column = 0; column < types.length; column += 1) {
+      const type = types[column]
+      if (!['date', 'number', 'currency', 'percentage'].includes(type)) continue
+      const numberFormat = type === 'date'
+        ? 'yyyy-mm-dd'
+        : type === 'currency'
+          ? '"₹"#,##0.00'
+          : type === 'percentage'
+            ? '0.0%'
+            : '#,##0.##'
+      for (let row = 1; row <= data.length; row += 1) {
+        const cell = worksheet[XLSX.utils.encode_cell({ r: row, c: column })]
+        if (cell && cell.t === 'n') cell.z = numberFormat
+      }
+    }
+
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Software Records')
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: format })
+    const contentType = format === 'ods'
+      ? 'application/vnd.oasis.opendocument.spreadsheet'
+      : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    const filename = `SAM_Software_Records_${new Date().toISOString().slice(0, 10)}.${format}`
+    res.set('Content-Type', contentType)
+    res.set('Cache-Control', 'private, no-store')
+    res.set('Content-Disposition', `attachment; filename="${filename}"`)
+    res.set('X-Record-Count', String(data.length))
+    res.set('Content-Length', String(buffer.length))
+    res.send(buffer)
   } catch (error) {
     next(error)
   }

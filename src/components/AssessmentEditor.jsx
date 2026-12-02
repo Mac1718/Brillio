@@ -34,10 +34,6 @@ const SECTIONS = [
   {
     title: 'Financials (₹)',
     fields: [
-      ['costQ1', 'Cost Q1', 'currency'],
-      ['costQ2', 'Cost Q2', 'currency'],
-      ['costQ3', 'Cost Q3', 'currency'],
-      ['costQ4', 'Cost Q4', 'currency'],
       ['totalBudgetFy', 'Total Budget FY', 'currency'],
       ['spendFy', 'Spend FY', 'currency'],
       ['savings', 'Savings', 'currency'],

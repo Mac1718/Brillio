@@ -2,6 +2,8 @@ import express from 'express'
 import { query } from '../db.js'
 import { authenticate } from '../auth.js'
 import { QUARTERS, classificationFromPoDate } from '../lib/validate.js'
+import { periodsForRecords } from '../lib/periodStore.js'
+import { parsePeriodHeader } from '../../src/lib/periods.js'
 
 const router = express.Router()
 router.use(authenticate)
@@ -28,16 +30,22 @@ const rate = (completed, total) => (total ? Math.round((completed / total) * 100
 const num = (value) => (value == null || value === '' || Number.isNaN(Number(value)) ? 0 : Number(value))
 const round = (value) => Math.round(value * 100) / 100
 
-function financialGroups(rows, keyFn) {
+function financialGroups(rows, keyFn, costRows = rows) {
   const map = new Map()
-  rows.forEach((row) => {
+  const ensure = (row) => {
     const key = String(keyFn(row) || '').trim() || 'Unspecified'
     if (!map.has(key)) map.set(key, { name: key, budget: 0, spend: 0, savings: 0, excess: 0, cost: 0 })
-    const entry = map.get(key)
+    return map.get(key)
+  }
+  rows.forEach((row) => {
+    const entry = ensure(row)
     entry.budget += num(row.budget)
     entry.spend += num(row.spend)
     entry.savings += num(row.savings)
     entry.excess += num(row.excess)
+  })
+  costRows.forEach((row) => {
+    const entry = ensure(row)
     entry.cost += num(row.q1) + num(row.q2) + num(row.q3) + num(row.q4)
   })
   return [...map.values()]
@@ -75,16 +83,29 @@ router.get('/', async (req, res, next) => {
     const costType = req.query.costType ? String(req.query.costType) : null
 
     const rawRows = await query(
-      `SELECT a.po_date AS po_date, a.assessment_status AS status,
+      `SELECT a.id AS id, a.po_date AS po_date, a.source_headers AS source_headers, a.assessment_status AS status,
               a.vendor_id AS vendor_id, a.vendor_name AS vendor_name,
               v.city AS city, v.state AS state, a.price AS price, a.quantity AS quantity,
               a.department AS department, a.source AS source,
-              a.cost_q1 AS q1, a.cost_q2 AS q2, a.cost_q3 AS q3, a.cost_q4 AS q4,
               a.total_budget_fy AS budget, a.spend_fy AS spend, a.savings AS savings, a.excess AS excess,
               a.project_id AS project_id, a.project_name AS project_name, a.category AS category,
               a.cost_type AS cost_type
        FROM assessments a LEFT JOIN vendors v ON v.id = a.vendor_id`,
     )
+    const periodMap = await periodsForRecords(rawRows.map((row) => row.id))
+    const allPeriods = Object.values(periodMap).flat()
+    const headerPeriods = rawRows.flatMap((row) => {
+      try {
+        const headers = JSON.parse(row.source_headers || '[]')
+        return Array.isArray(headers) ? headers.map(parsePeriodHeader).filter((period) => period?.year != null) : []
+      } catch {
+        return []
+      }
+    })
+    const periodYears = [
+      ...allPeriods.map((period) => Number(period.year)).filter(Number.isInteger),
+      ...headerPeriods.map((period) => Number(period.year)).filter(Number.isInteger),
+    ]
 
     // PO Date is the single source of truth: year and quarter are derived from
     // it here, never from the upload or creation date.
@@ -92,14 +113,18 @@ router.get('/', async (req, res, next) => {
     // separately instead of being given a guessed quarter.
     const rows = rawRows.map((row) => {
       const classification = classificationFromPoDate(row.po_date)
-      return { ...row, year: classification?.year ?? null, quarter: classification?.quarter ?? null }
+      return {
+        ...row,
+        year: classification?.year ?? null,
+        quarter: classification?.quarter ?? null,
+        periods: periodMap[row.id] || [],
+      }
     })
     const unclassifiedCount = rows.filter((row) => row.year == null).length
 
-    const matches = (row, { skipYear = false } = {}) => {
+    const matches = (row, { skipYear = false, skipQuarter = false } = {}) => {
       if (!skipYear && year != null && Number(row.year) !== year) return false
-      if (skipYear && year == null) return true
-      if (quarter && row.quarter !== quarter) return false
+      if (!skipQuarter && quarter && row.quarter !== quarter) return false
       if (status && row.status !== status) return false
       if (vendorId && row.vendor_id !== vendorId) return false
       if (city && row.city !== city) return false
@@ -111,6 +136,28 @@ router.get('/', async (req, res, next) => {
     }
 
     const filtered = rows.filter((row) => matches(row))
+    const availableYears = [...new Set([
+      ...rows.map((row) => row.year).filter((value) => value != null).map(Number),
+      ...periodYears,
+    ])].sort((a, b) => b - a)
+    const periodYear = year ?? availableYears[0] ?? null
+    const financialRows = rows
+      .filter((row) => matches(row, { skipYear: true, skipQuarter: true }))
+      .map((row) => {
+        const values = { ...row }
+        QUARTERS.forEach((label) => {
+          for (const [valueType, suffix] of [['actual', ''], ['forecast', 'Forecast']]) {
+            const matching = row.periods.filter(
+              (period) => period.kind === 'quarter' && period.year === periodYear &&
+                period.quarter === label && period.valueType === valueType,
+            )
+            values[`${label.toLowerCase()}${suffix}`] = matching.length
+              ? matching.reduce((total, period) => total + num(period.amount), 0)
+              : null
+          }
+        })
+        return values
+      })
     const totals = {
       total: filtered.length,
       completed: 0,
@@ -177,32 +224,34 @@ router.get('/', async (req, res, next) => {
     }
 
     const hasFinancialData = filtered.some((row) =>
-      [row.q1, row.q2, row.q3, row.q4, row.budget, row.spend, row.savings, row.excess].some((value) => value != null && value !== ''),
-    )
+      [row.budget, row.spend, row.savings, row.excess].some((value) => value != null && value !== ''),
+    ) || financialRows.some((row) => QUARTERS.some((label) =>
+      [row[label.toLowerCase()], row[`${label.toLowerCase()}Forecast`]].some((value) => value != null),
+    ))
+    const quarterTotals = QUARTERS.map((label) => {
+      const key = label.toLowerCase()
+      return {
+        name: label,
+        cost: round(financialRows.reduce((total, row) => total + num(row[key]), 0)),
+        forecast: round(financialRows.reduce((total, row) => total + num(row[`${key}Forecast`]), 0)),
+      }
+    })
     const financial = {
       hasFinancialData,
       totals: {
-        costQ1: round(filtered.reduce((total, row) => total + num(row.q1), 0)),
-        costQ2: round(filtered.reduce((total, row) => total + num(row.q2), 0)),
-        costQ3: round(filtered.reduce((total, row) => total + num(row.q3), 0)),
-        costQ4: round(filtered.reduce((total, row) => total + num(row.q4), 0)),
+        costTotal: round(quarterTotals.reduce((total, row) => total + row.cost, 0)),
+        forecastTotal: round(quarterTotals.reduce((total, row) => total + row.forecast, 0)),
         budget: round(filtered.reduce((total, row) => total + num(row.budget), 0)),
         spend: round(filtered.reduce((total, row) => total + num(row.spend), 0)),
         savings: round(filtered.reduce((total, row) => total + num(row.savings), 0)),
         excess: round(filtered.reduce((total, row) => total + num(row.excess), 0)),
       },
-      quarters: QUARTERS.map((label, index) => ({
-        name: label,
-        cost: round(filtered.reduce((total, row) => total + num(row[`q${index + 1}`]), 0)),
-      })),
-      byDepartment: financialGroups(filtered, (row) => row.department).slice(0, 12),
-      byVendor: financialGroups(filtered, (row) => row.vendor_name || 'Unassigned vendor').slice(0, 12),
-      byProject: financialGroups(filtered, (row) => row.project_name || row.project_id || 'No project').slice(0, 12),
-      byCategory: financialGroups(filtered, (row) => row.category || 'Uncategorised').slice(0, 12),
+      quarters: quarterTotals,
+      byDepartment: financialGroups(filtered, (row) => row.department, financialRows).slice(0, 12),
+      byVendor: financialGroups(filtered, (row) => row.vendor_name || 'Unassigned vendor', financialRows).slice(0, 12),
+      byProject: financialGroups(filtered, (row) => row.project_name || row.project_id || 'No project', financialRows).slice(0, 12),
+      byCategory: financialGroups(filtered, (row) => row.category || 'Uncategorised', financialRows).slice(0, 12),
     }
-    financial.totals.costTotal = round(
-      financial.totals.costQ1 + financial.totals.costQ2 + financial.totals.costQ3 + financial.totals.costQ4,
-    )
 
     const yearRows = rows.filter((row) => matches(row) && row.year != null).map((row) => Number(row.year))
     const firstYear = yearRows.length ? Math.min(...yearRows) : null
@@ -214,7 +263,7 @@ router.get('/', async (req, res, next) => {
       // They are counted here and surfaced in the UI instead of being assigned
       // to an invented period.
       unclassifiedCount,
-      availableYears: [...new Set(rows.map((row) => row.year).filter((value) => value != null))].sort((a, b) => b - a),
+      availableYears,
       totals: {
         ...totals,
         vendors: totals.vendors.size,

@@ -14,10 +14,6 @@ const EMPTY = {
   memo: '',
   costType: 'CAPEX',
   poDate: '',
-  costQ1: '',
-  costQ2: '',
-  costQ3: '',
-  costQ4: '',
   totalBudgetFy: '',
   spendFy: '',
   savings: '',
@@ -45,10 +41,6 @@ const TEXT_FIELDS = [
 ]
 
 const MONEY_FIELDS = [
-  ['costQ1', 'Cost Q1'],
-  ['costQ2', 'Cost Q2'],
-  ['costQ3', 'Cost Q3'],
-  ['costQ4', 'Cost Q4'],
   ['totalBudgetFy', 'Total Budget FY'],
   ['spendFy', 'Spend FY'],
   ['savings', 'Savings'],

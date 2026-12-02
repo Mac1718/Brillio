@@ -12,13 +12,14 @@ import { HttpError } from '../lib/http.js'
 import { classificationFromPoDate, normalizeAssessment } from '../lib/validate.js'
 import { findAmbiguousVendor, normalizeVendorName, similarityPercent } from '../lib/vendors.js'
 import { recordDeletion } from '../lib/recycleBin.js'
-import { assessmentFilename, renderAssessmentPdf } from '../lib/recordPdf.js'
+import { assessmentFilename, renderAssessmentPdf, renderBudgetRecordPdf, renderBudgetRecordsPdf } from '../lib/recordPdf.js'
 import { classifyCostType } from '../lib/costType.js'
 import { customValuesForRecords, customValuesForRecord, saveCustomValues, listCustomColumns, createCustomColumn } from '../lib/customFields.js'
 import { diffRecords, writeAudit, AUDIT_LABELS } from '../lib/audit.js'
-import { buildPeriodColumns, normalisePeriods, parsePeriodHeader, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
+import { buildPeriodColumns, normalisePeriods, parsePeriodHeader, periodAmount, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
 import { allPeriodColumns, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
 import { ASSET_FIELDS, fieldLabel, normalizeHeader, STANDARD_ASSESSMENT_KEYS } from '../../src/lib/fields.js'
+import { BUDGET_SHEET_COLUMNS, resolveBudgetSourceColumn } from '../../src/lib/budgetSheetColumns.js'
 
 const router = express.Router()
 router.use(authenticate)
@@ -72,10 +73,6 @@ const shape = (row) => {
   bau: row.bau,
   remarks: row.remarks,
   employeeGl: row.employee_gl,
-  costQ1: row.cost_q1,
-  costQ2: row.cost_q2,
-  costQ3: row.cost_q3,
-  costQ4: row.cost_q4,
   totalBudgetFy: row.total_budget_fy,
   spendFy: row.spend_fy,
   savings: row.savings,
@@ -105,7 +102,7 @@ const INSERT_COLUMNS = [
   'storage', 'storage_type', 'ram', 'processor', 'os', 'vendor_id', 'vendor_name',
   'assessment_year', 'assessment_quarter', 'assessment_status', 'notes',
   'cost_type', 'project_id', 'project_name', 'memo', 'bau', 'remarks', 'employee_gl',
-  'cost_q1', 'cost_q2', 'cost_q3', 'cost_q4', 'total_budget_fy', 'spend_fy', 'savings', 'excess',
+  'total_budget_fy', 'spend_fy', 'savings', 'excess',
   'po', 'po_date', 'pr', 'pr_date',
   'source', 'import_id', 'raw_row', 'source_headers', 'dedupe_key', 'created_by', 'created_at', 'updated_at',
 ]
@@ -121,7 +118,7 @@ function insertValues({ id, record, vendorId, source, importId, rawRow, sourceHe
     record.processor, record.os, vendorId, record.vendorName,
     record.assessmentYear, record.assessmentQuarter, record.assessmentStatus, record.notes,
     record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks, record.employeeGl,
-    record.costQ1, record.costQ2, record.costQ3, record.costQ4, record.totalBudgetFy, record.spendFy,
+    record.totalBudgetFy, record.spendFy,
     record.savings, record.excess, record.po, record.poDate, record.pr, record.prDate,
     source, importId, rawRow, sourceHeaders, dedupeKey, userId, now, now,
   ]
@@ -134,7 +131,7 @@ const UPDATE_SQL = `
     warranty_start = ?, warranty_end = ?, storage = ?, storage_type = ?, ram = ?, processor = ?, os = ?,
     vendor_id = ?, vendor_name = ?, assessment_year = ?, assessment_quarter = ?,
     assessment_status = ?, notes = ?, cost_type = ?, project_id = ?, project_name = ?, memo = ?, bau = ?,
-    remarks = ?, employee_gl = ?, cost_q1 = ?, cost_q2 = ?, cost_q3 = ?, cost_q4 = ?, total_budget_fy = ?, spend_fy = ?,
+    remarks = ?, employee_gl = ?, total_budget_fy = ?, spend_fy = ?,
     savings = ?, excess = ?, po = ?, po_date = ?, pr = ?, pr_date = ?, dedupe_key = ?, updated_at = ?
   WHERE id = ?
 `
@@ -146,7 +143,7 @@ const updateValues = (record, vendorId, dedupeKey, now, id) => [
   record.processor, record.os, vendorId, record.vendorName,
   record.assessmentYear, record.assessmentQuarter, record.assessmentStatus, record.notes,
   record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks, record.employeeGl,
-  record.costQ1, record.costQ2, record.costQ3, record.costQ4, record.totalBudgetFy, record.spendFy,
+  record.totalBudgetFy, record.spendFy,
   record.savings, record.excess, record.po, record.poDate, record.pr, record.prDate,
   dedupeKey, now, id,
 ]
@@ -434,7 +431,9 @@ function parseOverrides(raw) {
 }
 
 function duplicateGate(analysis) {
-  const exact = [...(analysis.duplicates?.exact || []), ...(analysis.duplicates?.periods || [])]
+  const exact = (analysis.duplicates?.exact || []).filter(
+    (entry) => !entry.columns.every((label) => parsePeriodHeader(label)),
+  )
   if (exact.length) {
     const detail = exact.map((entry) => `“${entry.columns.join('” and “')}”`).join('; ')
     throw new HttpError(422, `Duplicate columns after normalisation: ${detail}. Rename or remove one of each pair before importing.`)
@@ -666,7 +665,7 @@ const RECORD_FIELD_BY_KEY = {
   warrantyEnd: 'warrantyEnd', storage: 'storage', storageType: 'storageType', ram: 'ram', processor: 'processor',
   os: 'os', supplier: 'vendorName', assessmentStatus: 'assessmentStatus', notes: 'notes', costType: 'costType',
   projectId: 'projectId', projectName: 'projectName', memo: 'memo', bau: 'bau', remarks: 'remarks',
-  employeeGl: 'employeeGl', costQ1: 'costQ1', costQ2: 'costQ2', costQ3: 'costQ3', costQ4: 'costQ4',
+  employeeGl: 'employeeGl',
   totalBudgetFy: 'totalBudgetFy', spendFy: 'spendFy', savings: 'savings', excess: 'excess', po: 'po',
   poDate: 'poDate', pr: 'pr', prDate: 'prDate',
 }
@@ -684,13 +683,6 @@ function sheetColumnValue(item, label, rawValue) {
     if (current != null && String(current).trim() !== '') return sourceValue(current)
   }
   return sourceValue(rawValue)
-}
-
-function sourceColumnLabel(label) {
-  const period = parsePeriodHeader(label)
-  return period?.kind === 'quarter' && period.year != null && period.valueType === 'actual'
-    ? `Cost ${period.quarter}`
-    : label
 }
 
 function sourceQuarterValue(item, label, rawValue, periods) {
@@ -763,10 +755,6 @@ const EXPORT_COLUMNS = [
   ['poDate', 'PO Date', 'date'],
   ['pr', 'PR', 'text'],
   ['prDate', 'PR Date', 'date'],
-  ['costQ1', 'Cost Q1', 'number'],
-  ['costQ2', 'Cost Q2', 'number'],
-  ['costQ3', 'Cost Q3', 'number'],
-  ['costQ4', 'Cost Q4', 'number'],
   ['totalBudgetFy', 'Total Budget FY', 'number'],
   ['spendFy', 'Spend FY', 'number'],
   ['savings', 'Savings', 'number'],
@@ -849,7 +837,6 @@ router.get('/export', async (req, res, next) => {
 
     const customUsed = customColumns.filter((column) => addHeader(column.label))
     const periodUsed = periodColumns.filter((column) => {
-      if (column.kind === 'quarter') return false
       const hasValue = recordIds.some((id) =>
         (periodValues[id] || []).some((period) => periodKeyOf(period) === column.key && period.amount != null),
       )
@@ -915,15 +902,12 @@ router.get('/export', async (req, res, next) => {
 /**
  * GET /api/assessments/source
  *
- * The Asset Inventory "View Records" table. Returns every column of the
- * original worksheet, in the sheet's own order and with its own headings, for
- * every record — plus supported fields, custom columns and year-wise quarter /
- * FY forecast columns that are not already present in the sheet. Nothing is
- * dropped: the header snapshot and raw cells are stored with the record at import time.
+ * The Budget "View Records" table. The response retains source values and
+ * dynamic source metadata, while the UI and downloadable Budget sheet use the
+ * standard Budget fields followed by every available year-wise period.
  *
  * Values keyed by `raw|<label>` come straight from the sheet; cells that are
- * blank, null or whitespace-only are returned as null so the UI can leave those
- * cells empty without anything being written back to the database.
+ * blank, null or whitespace-only are returned as null for UI-only formatting.
  */
 router.get('/source', async (req, res, next) => {
   try {
@@ -945,7 +929,6 @@ router.get('/source', async (req, res, next) => {
       customValuesForRecords(ids),
       periodsForRecords(ids),
     ])
-    const periodColumns = buildPeriodColumns(Object.values(periodValues).flat()).columns
     const parseHeaders = (value) => {
       try {
         const parsed = value ? JSON.parse(value) : null
@@ -961,6 +944,10 @@ router.get('/source', async (req, res, next) => {
     const rowHeaders = rows.map(
       (row) => parseHeaders(row.source_headers) || (latestHeaders.length ? latestHeaders : fallbackHeaders),
     )
+    const headerPeriods = rowHeaders.flatMap((headers) => headers
+      .map((label) => parsePeriodHeader(label))
+      .filter((period) => period?.year != null))
+    const periodColumns = buildPeriodColumns([...Object.values(periodValues).flat(), ...headerPeriods]).columns
 
     const columns = []
     const columnByHeader = new Map()
@@ -976,11 +963,11 @@ router.get('/source', async (req, res, next) => {
     }
 
     latestHeaders.forEach((label) => {
-      const displayLabel = sourceColumnLabel(label)
+      const displayLabel = label
       addColumn(displayLabel, `raw|${displayLabel}`, 'sheet')
     })
     rowHeaders.forEach((headers) => headers.forEach((label) => {
-      const displayLabel = sourceColumnLabel(label)
+      const displayLabel = label
       addColumn(displayLabel, `raw|${displayLabel}`, 'sheet')
     }))
 
@@ -1007,7 +994,7 @@ router.get('/source', async (req, res, next) => {
       const values = {}
       if (headers.length) {
         headers.forEach((label, index) => {
-          const displayLabel = sourceColumnLabel(label)
+          const displayLabel = label
           const column = addColumn(displayLabel, `raw|${displayLabel}`, 'sheet')
           if (column) values[column.key] = sourceQuarterValue(item, label, raw ? raw[index] : null, periodValues[item.id] || [])
         })
@@ -1048,10 +1035,16 @@ router.get('/source', async (req, res, next) => {
       }
     })
 
-    // Custom and FY forecast columns follow the worksheet and canonical fields.
+    // Custom and dynamic period columns follow the worksheet and canonical fields.
     for (const column of customColumns) addColumn(column.label, `custom|${column.key}`, 'custom')
-    for (const column of periodColumns.filter((entry) => entry.kind === 'fy')) {
-      addColumn(column.label, `period|${column.key}`, 'period')
+    for (const column of periodColumns) {
+      columns.push({
+        key: `period|${column.key}`,
+        label: column.label,
+        longLabel: column.longLabel,
+        kind: 'period',
+        type: 'currency',
+      })
     }
 
     const selected = requestedIds.length
@@ -1085,52 +1078,201 @@ router.get('/source', async (req, res, next) => {
       })
     }
 
-    if (String(req.query.download || '') === 'column') {
-      const columnKey = String(req.query.columnKey || '')
-      const column = columns.find((entry) => entry.key === columnKey)
-      if (!column) throw new HttpError(422, 'Choose an available Budget column to download')
-      if (!sorted.length) throw new HttpError(404, 'No Budget records match the current selection or search')
+    if (String(req.query.download || '') === 'all') {
+      const format = String(req.query.format || 'xlsx').toLowerCase()
+      if (!['xlsx', 'ods', 'pdf'].includes(format)) throw new HttpError(422, 'Choose Excel (.xlsx), OpenDocument (.ods), or PDF (.pdf)')
+      if (format === 'pdf' && !sorted.length) throw new HttpError(404, 'No Budget records match the current selection or search')
 
-      const fieldKey = FIELD_KEY_BY_HEADER.get(normalizeHeader(column.label))
-      const fieldType = ASSET_FIELDS.find((field) => field.key === fieldKey)?.type || 'text'
-      const customColumn = column.kind === 'custom'
-        ? customColumns.find((entry) => `custom|${entry.key}` === column.key)
-        : null
-      const valueType = column.kind === 'period' ? 'currency' : customColumn?.type || fieldType
-      const currencyFields = new Set([
-        'price', 'currentValue', 'maintenanceCost', 'costQ1', 'costQ2', 'costQ3', 'costQ4',
-        'totalBudgetFy', 'spendFy', 'savings', 'excess',
-      ])
-      const currency = column.kind === 'period' || valueType === 'currency' || currencyFields.has(fieldKey)
-      const date = valueType === 'date'
-      const numeric = ['number', 'currency', 'percentage'].includes(valueType)
-      const values = sorted.map((item) => {
-        const value = item.values[columnKey]
-        if (value == null || (typeof value === 'string' && !value.trim())) return ''
-        if (date) return excelDateSerial(value) ?? String(value)
-        if (numeric) {
-          const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
-          if (!Number.isFinite(number)) return String(value)
-          return valueType === 'percentage' ? number / 100 : number
+      const exportColumns = BUDGET_SHEET_COLUMNS.map((budgetColumn) => ({
+        budgetColumn,
+        sourceColumn: resolveBudgetSourceColumn(columns, budgetColumn),
+      }))
+      const dynamicExportColumns = periodColumns.map((periodColumn) => ({
+        key: `period|${periodColumn.key}`,
+        label: periodColumn.label,
+        type: 'currency',
+        periodColumn,
+      }))
+      const headers = [
+        ...exportColumns.map(({ budgetColumn }) => budgetColumn.label),
+        ...dynamicExportColumns.map((column) => column.label),
+      ]
+      if (format === 'pdf') {
+        const formatCurrency = (value) => {
+          if (value == null || String(value).trim() === '') return ''
+          const amount = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
+          return Number.isFinite(amount)
+            ? new Intl.NumberFormat('en-IN', {
+                style: 'currency',
+                currency: 'INR',
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              }).format(amount)
+            : String(value)
         }
-        if (valueType === 'boolean') return Number(value) ? 'Yes' : 'No'
-        return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)
-      })
-      const worksheet = XLSX.utils.aoa_to_sheet([[column.label], ...values.map((value) => [value])])
-      const numberFormat = currency ? '"₹"#,##0.00' : valueType === 'percentage' ? '0.0%' : null
-      if (numberFormat || date) {
-        for (let row = 1; row <= values.length; row += 1) {
-          const cell = worksheet[XLSX.utils.encode_cell({ r: row, c: 0 })]
-          if (cell && cell.t === 'n') cell.z = date ? 'yyyy-mm-dd' : numberFormat
+        const records = sorted.map((item) => {
+          const fields = [
+            ...exportColumns.map(({ budgetColumn, sourceColumn }) => ({
+              label: budgetColumn.label,
+              value: budgetColumn.type === 'currency'
+                ? formatCurrency(sourceColumn ? item.values[sourceColumn.key] : '')
+                : sourceColumn ? item.values[sourceColumn.key] ?? '' : '',
+            })),
+            ...dynamicExportColumns.map((column) => ({
+              label: column.label,
+              value: formatCurrency(item.values[column.key]),
+            })),
+          ]
+          return {
+            title: item.projectId || item.assetId || item.name || `Record ${item.id}`,
+            fields,
+            item,
+          }
+        })
+        const buffer = records.length === 1
+          ? await renderBudgetRecordPdf(records[0].fields)
+          : await renderBudgetRecordsPdf(records)
+        const filename = records.length === 1
+          ? `Budget_Record_${safeName(records[0].item.projectId || records[0].item.id)}.pdf`
+          : `Application_Budget_Data_${new Date().toISOString().slice(0, 10)}.pdf`
+        res.set('Content-Type', 'application/pdf')
+        res.set('Cache-Control', 'private, no-store')
+        res.set('Content-Disposition', `attachment; filename="${filename}"`)
+        res.set('X-Record-Count', String(records.length))
+        res.set('Content-Length', String(buffer.length))
+        return res.send(buffer)
+      }
+      const data = sorted.map((item) => [
+        ...exportColumns.map(({ budgetColumn, sourceColumn }) => {
+          const value = sourceColumn ? item.values[sourceColumn.key] : null
+          if (value == null || (typeof value === 'string' && !value.trim())) return ''
+          if (budgetColumn.type === 'date') return excelDateSerial(value) ?? String(value)
+          if (['number', 'currency', 'percentage'].includes(budgetColumn.type)) {
+            const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
+            return Number.isFinite(number) ? number : String(value)
+          }
+          return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)
+        }),
+        ...dynamicExportColumns.map((column) => {
+          const value = item.values[column.key]
+          if (value == null || (typeof value === 'string' && !value.trim())) return ''
+          const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
+          return Number.isFinite(number) ? number : String(value)
+        }),
+      ])
+      const worksheet = XLSX.utils.aoa_to_sheet([headers, ...data])
+      const exportColumnTypes = [
+        ...BUDGET_SHEET_COLUMNS.map((column) => column.type),
+        ...dynamicExportColumns.map((column) => column.type),
+      ]
+      worksheet['!cols'] = [
+        ...BUDGET_SHEET_COLUMNS.map((column) => ({ wch: Math.max(12, Math.round(column.width / 8)) })),
+        ...dynamicExportColumns.map(() => ({ wch: 14 })),
+      ]
+      for (let column = 0; column < exportColumnTypes.length; column += 1) {
+        const type = exportColumnTypes[column]
+        if (!['date', 'currency', 'percentage', 'number'].includes(type)) continue
+        const numberFormat = type === 'date'
+          ? 'yyyy-mm-dd'
+          : type === 'currency'
+            ? '"₹"#,##0.00'
+            : type === 'percentage'
+              ? '0.0%'
+              : '#,##0.##'
+        for (let row = 1; row <= data.length; row += 1) {
+          const cell = worksheet[XLSX.utils.encode_cell({ r: row, c: column })]
+          if (cell && cell.t === 'n') cell.z = numberFormat
         }
       }
+
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Budget')
+      const buffer = XLSX.write(workbook, { type: 'buffer', bookType: format })
+      const contentType = format === 'ods'
+        ? 'application/vnd.oasis.opendocument.spreadsheet'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      const filename = `Application_Budget_Data_${new Date().toISOString().slice(0, 10)}.${format}`
+      res.set('Content-Type', contentType)
+      res.set('Cache-Control', 'private, no-store')
+      res.set('Content-Disposition', `attachment; filename="${filename}"`)
+      res.set('X-Record-Count', String(data.length))
+      res.set('Content-Length', String(buffer.length))
+      return res.send(buffer)
+    }
+
+    if (String(req.query.download || '') === 'column') {
+      const requestedColumnKeys = [...new Set(
+        String(req.query.columnKeys || req.query.columnKey || '')
+          .split(',')
+          .map((key) => key.trim())
+          .filter(Boolean),
+      )]
+      if (!requestedColumnKeys.length) throw new HttpError(422, 'Choose at least one Budget column to download')
+      if (requestedColumnKeys.length > 1000) throw new HttpError(422, 'Download at most 1000 Budget columns at a time')
+      if (!sorted.length) throw new HttpError(404, 'No Budget records match the current selection or search')
+
+      const selectedColumns = requestedColumnKeys.map((columnKey) => {
+        const budgetColumn = BUDGET_SHEET_COLUMNS.find((entry) => `budget|${entry.key}` === columnKey)
+        const sourceColumn = budgetColumn
+          ? resolveBudgetSourceColumn(columns, budgetColumn)
+          : columns.find((entry) => entry.key === columnKey)
+        if (!budgetColumn && !sourceColumn) throw new HttpError(422, 'A selected Budget column is no longer available')
+        const label = budgetColumn?.label || sourceColumn.label
+        const fieldKey = budgetColumn?.fieldKey || FIELD_KEY_BY_HEADER.get(normalizeHeader(sourceColumn?.label || ''))
+        const fieldType = ASSET_FIELDS.find((field) => field.key === fieldKey)?.type || 'text'
+        const customColumn = !budgetColumn && sourceColumn.kind === 'custom'
+          ? customColumns.find((entry) => `custom|${entry.key}` === sourceColumn.key)
+          : null
+        const type = budgetColumn?.type || (sourceColumn?.kind === 'period' ? 'currency' : customColumn?.type || fieldType)
+        return { key: columnKey, label, type, sourceColumn }
+      })
+
+      const exportValue = (item, column) => {
+        const value = column.sourceColumn ? item.values[column.sourceColumn.key] : null
+        if (value == null || (typeof value === 'string' && !value.trim())) return ''
+        if (column.type === 'date') return excelDateSerial(value) ?? String(value)
+        if (['number', 'currency', 'percentage'].includes(column.type)) {
+          const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
+          if (!Number.isFinite(number)) return String(value)
+          return column.type === 'percentage' ? number / 100 : number
+        }
+        if (column.type === 'boolean') return Number(value) ? 'Yes' : 'No'
+        return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)
+      }
+      const data = sorted.map((item) => selectedColumns.map((column) => exportValue(item, column)))
+      const worksheet = XLSX.utils.aoa_to_sheet([
+        selectedColumns.map((column) => column.label),
+        ...data,
+      ])
+      worksheet['!cols'] = selectedColumns.map((column) => ({
+        wch: Math.min(40, Math.max(12, column.label.length + 3)),
+      }))
+      selectedColumns.forEach((column, columnIndex) => {
+        const numberFormat = column.type === 'date'
+          ? 'yyyy-mm-dd'
+          : column.type === 'currency'
+            ? '"₹"#,##0.00'
+            : column.type === 'percentage'
+              ? '0.0%'
+              : column.type === 'number'
+                ? '#,##0.##'
+                : null
+        if (!numberFormat) return
+        for (let rowIndex = 1; rowIndex <= data.length; rowIndex += 1) {
+          const cell = worksheet[XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })]
+          if (cell && cell.t === 'n') cell.z = numberFormat
+        }
+      })
+
       const workbook = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Budget')
       const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
-      const safeLabel = column.label.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '') || 'Column'
+      const filename = selectedColumns.length === 1
+        ? `Budget-${safeName(selectedColumns[0].label, 'Column')}-${new Date().toISOString().slice(0, 10)}.xlsx`
+        : `Budget-Selected-Columns-${new Date().toISOString().slice(0, 10)}.xlsx`
       res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       res.set('Cache-Control', 'private, no-store')
-      res.set('Content-Disposition', `attachment; filename="Budget-${safeLabel}-${new Date().toISOString().slice(0, 10)}.xlsx"`)
+      res.set('Content-Disposition', `attachment; filename="${filename}"`)
       res.set('X-Record-Count', String(sorted.length))
       res.set('Content-Length', String(buffer.length))
       return res.send(buffer)
@@ -1257,10 +1399,6 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
       bau: pick('bau', 'bau'),
       remarks: pick('remarks', 'remarks'),
       employeeGl: pick('employeeGl', 'employee_gl'),
-      costQ1: pick('costQ1', 'cost_q1'),
-      costQ2: pick('costQ2', 'cost_q2'),
-      costQ3: pick('costQ3', 'cost_q3'),
-      costQ4: pick('costQ4', 'cost_q4'),
       totalBudgetFy: pick('totalBudgetFy', 'total_budget_fy'),
       spendFy: pick('spendFy', 'spend_fy'),
       savings: pick('savings', 'savings'),
@@ -1287,32 +1425,6 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
         ...normalisePeriods([req.body.period], { defaultYear: mergedYear }),
       ]
       periodsOverride = nextPeriods
-    } else if (mergedYear) {
-      // Cost Q1–Q4 are the legacy columns for the record year's actual
-      // quarters. The register reads the year-wise period store, so a change
-      // to any of those four fields must update the matching period too,
-      // otherwise the row shows a stale quarter value.
-      const legacy = [
-        ['costQ1', 'Q1'],
-        ['costQ2', 'Q2'],
-        ['costQ3', 'Q3'],
-        ['costQ4', 'Q4'],
-      ].filter(([key]) => Object.prototype.hasOwnProperty.call(req.body, key))
-      if (legacy.length) {
-        const updates = legacy.map(([key, quarter]) => ({
-          kind: 'quarter',
-          year: mergedYear,
-          quarter,
-          valueType: 'actual',
-          amount: req.body[key],
-        }))
-        const cleared = new Set(updates.map((period) => periodKeyOf(period)))
-        nextPeriods = [
-          ...currentPeriods.filter((period) => !cleared.has(periodKeyOf(period))),
-          ...normalisePeriods(updates, { defaultYear: mergedYear }),
-        ]
-        periodsOverride = nextPeriods
-      }
     }
 
     const { record, errors } = normalizeAssessment(merged, {
@@ -1384,6 +1496,7 @@ router.get('/:id/pdf', async (req, res, next) => {
     const row = await one(`${BASE_SELECT} WHERE a.id = ?`, [req.params.id])
     if (!row) return res.status(404).json({ error: 'Assessment not found' })
     const record = shape(row)
+    record.periods = await periodsForRecord(record.id)
     const buffer = await renderAssessmentPdf(record)
     const filename = assessmentFilename(record)
     res.set('Content-Type', 'application/pdf')
@@ -1408,6 +1521,7 @@ router.get('/:id/excel', async (req, res, next) => {
     const row = await one(`${BASE_SELECT} WHERE a.id = ?`, [req.params.id])
     if (!row) return res.status(404).json({ error: 'Assessment not found' })
     const record = shape(row)
+    record.periods = await periodsForRecord(record.id)
 
     const customColumns = await listCustomColumns('assessments')
     const customValues = await customValuesForRecord(record.id)
@@ -1426,6 +1540,12 @@ router.get('/:id/excel', async (req, res, next) => {
     for (const [key, label, type] of EXPORT_COLUMNS) {
       if (addHeader(label)) columns.push({ key, label, type })
     }
+    const periodColumns = buildPeriodColumns(record.periods).columns
+    for (const periodColumn of periodColumns) {
+      if (addHeader(periodColumn.label)) {
+        columns.push({ key: `period|${periodColumn.key}`, label: periodColumn.label, type: 'currency', period: periodColumn })
+      }
+    }
     // Custom columns, if any, appended after the standard fields so they never
     // collide with a standard heading the register already owns.
     for (const column of customColumns) {
@@ -1435,8 +1555,10 @@ router.get('/:id/excel', async (req, res, next) => {
     }
 
     const rowValues = {}
-    for (const { key, label, type } of columns) {
-      if (key === 'vendorName') {
+    for (const { key, label, type, period } of columns) {
+      if (key.startsWith('period|')) {
+        rowValues[label] = excelValue(periodAmount(record.periods, period), type)
+      } else if (key === 'vendorName') {
         rowValues[label] = excelValue(record.vendorName, 'text')
       } else {
         rowValues[label] = excelValue(record[key], type)
@@ -1453,14 +1575,15 @@ router.get('/:id/excel', async (req, res, next) => {
 
     // Date cells are written as date serials with a date number format, which
     // Excel treats as real dates rather than text.
-    const dateLabels = new Set(columns.filter((entry) => entry.type === 'date').map((entry) => entry.label))
+    const typeByLabel = new Map(columns.map((entry) => [entry.label, entry.type]))
     const range = XLSX.utils.decode_range(worksheet['!ref'])
     for (let rowIndex = 1; rowIndex <= range.e.r; rowIndex += 1) {
       for (let columnIndex = 0; columnIndex <= range.e.c; columnIndex += 1) {
-        if (!dateLabels.has(headers[columnIndex])) continue
+        const type = typeByLabel.get(headers[columnIndex])
+        if (!['date', 'currency', 'number'].includes(type)) continue
         const address = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })
         const cell = worksheet[address]
-        if (cell) cell.z = 'yyyy-mm-dd'
+        if (cell) cell.z = type === 'date' ? 'yyyy-mm-dd' : type === 'currency' ? '"₹"#,##0.00' : '#,##0.##'
       }
     }
 

@@ -1,22 +1,22 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Pencil, Search, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Pencil, Search, X } from 'lucide-react'
 import { Badge } from './ui'
 import { api, toQueryString } from '../lib/api'
 import { formatBudgetValue } from '../lib/format'
+import { BUDGET_SHEET_COLUMNS, resolveBudgetSourceColumn } from '../lib/budgetSheetColumns'
 
 /**
  * Budget → Records.
  *
- * Renders every imported worksheet column in its original order, followed by
- * supported, custom and FY forecast columns that the sheet does not
- * already contain. Year-stamped actual quarters use the canonical Cost Q1–Q4
- * headings while their years remain stored for analytics.
+ * Renders the standard Budget fields followed by the year-wise periods found
+ * in imported records, resolving fields to their stored source values.
  */
 export default function SourceRecordsTable({
   settings,
   fileName,
   onSelect,
   onEdit,
+  onDownloadRecord,
   selectedIds = new Set(),
   onToggleSelected,
   onToggleAllPage,
@@ -33,6 +33,42 @@ export default function SourceRecordsTable({
   const [pageSize, setPageSize] = useState(50)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const topScrollRef = useRef(null)
+  const tableScrollRef = useRef(null)
+  const tableRef = useRef(null)
+  const [tableWidth, setTableWidth] = useState(0)
+  const displayColumns = useMemo(
+    () => [
+      ...BUDGET_SHEET_COLUMNS.map((column) => ({ ...column, source: resolveBudgetSourceColumn(state.columns, column) })),
+      ...state.columns
+        .filter((column) => column.kind === 'period')
+        .map((column) => ({ ...column, type: 'currency', width: 145, source: column })),
+    ],
+    [state.columns],
+  )
+
+  useEffect(() => {
+    const table = tableRef.current
+    const scrollContainer = tableScrollRef.current
+    if (!table || !scrollContainer) return undefined
+
+    const measure = () => setTableWidth(table.scrollWidth)
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(table)
+    observer?.observe(scrollContainer)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [displayColumns.length, state.items.length])
+
+  const syncHorizontalScroll = (source, target) => {
+    if (source && target && target.scrollLeft !== source.scrollLeft) {
+      target.scrollLeft = source.scrollLeft
+    }
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => setTerm(search.trim()), 250)
@@ -58,7 +94,14 @@ export default function SourceRecordsTable({
       const data = await api.get(`/assessments/source${query}`)
       const columns = data.columns || []
       setState({ columns, items: data.items || [], total: data.total || 0 })
-      onColumnsChange?.(columns)
+      onColumnsChange?.([
+        ...BUDGET_SHEET_COLUMNS.map((column) => ({
+          key: `budget|${column.key}`,
+          label: column.label,
+          kind: column.type,
+        })),
+        ...columns.filter((column) => column.kind === 'period'),
+      ])
     } catch (err) {
       setError(err.message)
     } finally {
@@ -87,14 +130,13 @@ export default function SourceRecordsTable({
             <Badge>{state.total}</Badge>
           </div>
           <p className="mt-0.5 text-[11.5px] faint">
-            Every column of {fileName ? `“${fileName}”` : 'the imported sheet'} in its original order, with custom and
-            FY forecast columns added. Missing values display as “-”.
+            Budget columns for {fileName ? `“${fileName}”` : 'the imported sheet'} in the standard order. Missing values display as “-”.
           </p>
         </div>
         <div className="relative min-w-[220px] flex-1 sm:max-w-[320px]">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
           <input
-            className="input pl-9"
+            className="input source-search-input"
             placeholder="Search any column…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -116,8 +158,22 @@ export default function SourceRecordsTable({
       {error ? <div className="p-4 text-[12.5px]" style={{ color: 'var(--red)' }}>{error}</div> : null}
 
       {!error ? (
-        <div className="source-table-wrap">
-          <table className="data-table source-table">
+        <div
+          ref={tableScrollRef}
+          className="source-table-wrap"
+          onScroll={() => syncHorizontalScroll(tableScrollRef.current, topScrollRef.current)}
+        >
+          <div
+            ref={topScrollRef}
+            className="source-table-top-scroll"
+            role="region"
+            aria-label="Scroll Budget columns horizontally"
+            tabIndex={0}
+            onScroll={() => syncHorizontalScroll(topScrollRef.current, tableScrollRef.current)}
+          >
+            <div style={{ width: tableWidth, height: 1 }} />
+          </div>
+          <table ref={tableRef} className="data-table source-table">
             <thead>
               <tr>
                 <th className="w-9">
@@ -129,16 +185,17 @@ export default function SourceRecordsTable({
                   />
                 </th>
                 <th className="source-index" title="#">#</th>
-                {state.columns.map((column) => (
+                {displayColumns.map((column) => (
                   <th
                     key={column.key}
-                    className="sortable"
+                    className={column.source ? 'sortable' : undefined}
                     title={column.label}
-                    onClick={() => toggleSort(column.key)}
+                    style={{ width: column.width, minWidth: column.width, maxWidth: column.width }}
+                    onClick={() => column.source && toggleSort(column.source.key)}
                   >
                     <span className="inline-flex items-center gap-1">
                       <span className="source-heading">{column.label}</span>
-                      {sort.key === column.key ? sort.dir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} /> : null}
+                      {sort.key === column.source?.key ? sort.dir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} /> : null}
                     </span>
                   </th>
                 ))}
@@ -157,40 +214,56 @@ export default function SourceRecordsTable({
                     />
                   </td>
                   <td className="source-index mono faint">{startIndex + index + 1}</td>
-                  {state.columns.map((column) => {
-                    const shown = formatBudgetValue(item.values[column.key], column.kind, currency)
+                  {displayColumns.map((column) => {
+                    const value = column.source ? item.values[column.source.key] : null
+                    const shown = formatBudgetValue(value, column.type, currency)
                     return (
-                      <td key={column.key} title={shown === '-' ? `${column.label}: empty` : shown}>
+                      <td
+                        key={column.key}
+                        title={shown === '-' ? `${column.label}: empty` : shown}
+                        style={{ width: column.width, minWidth: column.width, maxWidth: column.width }}
+                      >
                         <span className="source-value">{shown}</span>
                       </td>
                     )
                   })}
                   <td className="text-right" onClick={(event) => event.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => onEdit?.(item.id)}
-                      title="Edit record"
-                      aria-label={`Edit record ${startIndex + index + 1}`}
-                    >
-                      <Pencil size={13} />
-                    </button>
+                    <span className="inline-flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => onEdit?.(item.id)}
+                        title="Edit record"
+                        aria-label={`Edit record ${startIndex + index + 1}`}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => onDownloadRecord?.(item)}
+                        title="Download Record"
+                        aria-label={`Download record ${startIndex + index + 1}`}
+                      >
+                        <Download size={13} />
+                      </button>
+                    </span>
                   </td>
                 </tr>
               ))}
               {!loading && !state.items.length ? (
                 <tr>
-                  <td colSpan={state.columns.length + 3} className="py-10 text-center">
+                  <td colSpan={displayColumns.length + 3} className="py-10 text-center">
                     <p className="text-[13px] font-medium">{term ? 'No records match this search' : 'No budget records yet'}</p>
                     <p className="mt-1 text-[11.5px] faint">
-                      {term ? 'Clear the search to see every record.' : 'Import a register in Excel Center to see every original column here.'}
+                      {term ? 'Clear the search to see every record.' : 'Import a register in Excel Center to populate the supported Budget Sheet columns.'}
                     </p>
                   </td>
                 </tr>
               ) : null}
               {loading && !state.items.length ? (
                 <tr>
-                  <td colSpan={state.columns.length + 3} className="py-8 text-center text-[12px] faint">Loading records…</td>
+                  <td colSpan={displayColumns.length + 3} className="py-8 text-center text-[12px] faint">Loading records…</td>
                 </tr>
               ) : null}
             </tbody>
@@ -207,7 +280,7 @@ export default function SourceRecordsTable({
           <span className="hidden sm:inline">
             {state.total ? `${startIndex + 1}–${Math.min(startIndex + pageSize, state.total)} of ${state.total}` : '0 results'}
           </span>
-          <span className="hidden md:inline">· {state.columns.length} columns</span>
+          <span className="hidden md:inline">· {displayColumns.length} columns</span>
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" className="btn btn-sm" disabled={currentPage === 1} onClick={() => setPage((value) => Math.max(1, value - 1))} aria-label="Previous page">

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ArrowDownUp, Boxes, CalendarClock, Columns3, Download, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownUp, Boxes, CalendarClock, Columns3, Download, FileSpreadsheet, FileText, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
 import BulkBar from '../components/BulkBar'
-import { downloadRecordPdf, downloadRecordExcel } from '../lib/downloads'
+import { downloadRecordPdf, downloadRecordExcel, downloadSoftwareRecords, downloadSoftwareColumns } from '../lib/downloads'
+import DownloadDataDialog from '../components/DownloadDataDialog'
+import DownloadColumnsDialog from '../components/DownloadColumnsDialog'
 import FormatPopover from '../components/FormatPopover'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
 import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
@@ -9,6 +11,19 @@ import SamImportPanel from '../components/SamImportPanel'
 import { api, toQueryString } from '../lib/api'
 import { useConfirm } from '../components/ConfirmDialog'
 import { useAuth } from '../auth/AuthContext'
+
+const SAM_DOWNLOAD_FORMATS = [
+  { value: 'xlsx', label: 'Excel', extension: '.xlsx', Icon: FileSpreadsheet },
+  { value: 'pdf', label: 'PDF', extension: '.pdf', Icon: FileText },
+]
+
+const SAM_STANDARD_COLUMNS = [
+  { key: 'name', label: 'Software Name' },
+  { key: 'vendorName', label: 'Software Vendor' },
+  { key: 'softwareStatus', label: 'Software Status' },
+  { key: 'purchasedDate', label: 'Purchase Date' },
+  { key: 'expiryDate', label: 'Expire Date' },
+]
 
 const EMPTY = {
   name: '',
@@ -318,8 +333,14 @@ export default function Sam({ notify, refreshKey = 0 }) {
   const [editing, setEditing] = useState(null)
   const [popoverOpen, setPopoverOpen] = useState(null)
   const [uploading, setUploading] = useState(false)
+  const [downloadOpen, setDownloadOpen] = useState(false)
+  const [columnDownloadOpen, setColumnDownloadOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [bulk, setBulk] = useState({ busy: false, label: '' })
+  const recordsScrollRef = useRef(null)
+  const recordsTableRef = useRef(null)
+  const topScrollRef = useRef(null)
+  const [recordsScrollWidth, setRecordsScrollWidth] = useState({ content: 0, viewport: 0 })
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -346,6 +367,37 @@ export default function Sam({ notify, refreshKey = 0 }) {
     const timer = setTimeout(load, 180)
     return () => clearTimeout(timer)
   }, [load, refreshKey])
+
+  useEffect(() => {
+    const scrollContainer = recordsScrollRef.current
+    const table = recordsTableRef.current
+    if (!scrollContainer || !table) {
+      setRecordsScrollWidth({ content: 0, viewport: 0 })
+      return undefined
+    }
+
+    const measure = () => {
+      const next = {
+        content: table.scrollWidth,
+        viewport: scrollContainer.clientWidth,
+      }
+      setRecordsScrollWidth((current) =>
+        current.content === next.content && current.viewport === next.viewport ? current : next,
+      )
+    }
+
+    measure()
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(scrollContainer)
+    observer?.observe(table)
+    window.addEventListener('resize', measure)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [items, columns])
 
   useEffect(() => {
     // Keep the page from scrolling behind SAM modals and the import panel.
@@ -408,6 +460,11 @@ export default function Sam({ notify, refreshKey = 0 }) {
     }
   }
 
+  const downloadData = async (format) => {
+    const result = await downloadSoftwareRecords(format, filters)
+    notify?.(`${result.count || 0} software record${result.count === 1 ? '' : 's'} downloaded as ${result.filename}`)
+  }
+
   const removeSelected = async () => {
     const ids = [...selectedIds]
     if (!ids.length || bulk.busy) return
@@ -453,6 +510,18 @@ export default function Sam({ notify, refreshKey = 0 }) {
   }
 
   const hasFilters = Boolean(filters.search || filters.softwareStatus || filters.sort !== 'expiry-asc')
+  const downloadColumns = useMemo(
+    () => [
+      ...SAM_STANDARD_COLUMNS,
+      ...columns.map((column) => ({ key: `custom|${column.key}`, label: column.label })),
+    ],
+    [columns],
+  )
+
+  const downloadSelectedColumns = async (columnKeys, format) => {
+    const result = await downloadSoftwareColumns(columnKeys, format, filters)
+    notify?.(`${result.count || 0} software record${result.count === 1 ? '' : 's'} downloaded for ${columnKeys.length} column${columnKeys.length === 1 ? '' : 's'} as ${result.filename}`)
+  }
 
   return (
     <div className="fade-in">
@@ -538,6 +607,12 @@ export default function Sam({ notify, refreshKey = 0 }) {
               Clear
             </button>
           ) : null}
+          <button type="button" className="btn btn-sm" onClick={() => setDownloadOpen(true)} disabled={loading}>
+            <Download size={14} /> Download
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => setColumnDownloadOpen(true)} disabled={loading}>
+            <Columns3 size={14} /> Download by Column
+          </button>
         </div>
       </Card>
 
@@ -565,8 +640,35 @@ export default function Sam({ notify, refreshKey = 0 }) {
         ) : null}
 
         {items.length ? (
-          <div className="table-scroll">
-            <table className="data-table">
+          <>
+            {recordsScrollWidth.content > recordsScrollWidth.viewport + 1 ? (
+              <div
+                ref={topScrollRef}
+                className="sam-records-top-scroll"
+                role="region"
+                aria-label="Scroll Software Records horizontally"
+                tabIndex={0}
+                onScroll={(event) => {
+                  const tableContainer = recordsScrollRef.current
+                  if (tableContainer && Math.abs(tableContainer.scrollLeft - event.currentTarget.scrollLeft) > 1) {
+                    tableContainer.scrollLeft = event.currentTarget.scrollLeft
+                  }
+                }}
+              >
+                <div style={{ width: recordsScrollWidth.content, height: 1 }} />
+              </div>
+            ) : null}
+            <div
+              ref={recordsScrollRef}
+              className="table-scroll"
+              onScroll={(event) => {
+                const topScrollbar = topScrollRef.current
+                if (topScrollbar && Math.abs(topScrollbar.scrollLeft - event.currentTarget.scrollLeft) > 1) {
+                  topScrollbar.scrollLeft = event.currentTarget.scrollLeft
+                }
+              }}
+            >
+            <table className="data-table" ref={recordsTableRef}>
               <thead>
                 <tr>
                   <th className="w-9">
@@ -660,7 +762,8 @@ export default function Sam({ notify, refreshKey = 0 }) {
                 })}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         ) : null}
       </Card>
 
@@ -698,6 +801,24 @@ export default function Sam({ notify, refreshKey = 0 }) {
           }}
         />
       ) : null}
+      <DownloadDataDialog
+        open={downloadOpen}
+        onClose={() => setDownloadOpen(false)}
+        onDownload={downloadData}
+        formats={SAM_DOWNLOAD_FORMATS}
+        viewportSafe
+      />
+      <DownloadColumnsDialog
+        open={columnDownloadOpen}
+        columns={downloadColumns}
+        onClose={() => setColumnDownloadOpen(false)}
+        onDownload={downloadSelectedColumns}
+        title="Download SAM by Column"
+        description="Select the SAM columns and file format to download."
+        defaultSelectedKey="name"
+        formats={SAM_DOWNLOAD_FORMATS}
+        viewportSafe
+      />
 
       {columnForm ? (
         <CustomColumnForm

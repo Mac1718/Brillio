@@ -3,7 +3,7 @@ import { query } from '../db.js'
 import { authenticate } from '../auth.js'
 import { classificationFromPoDate } from '../lib/validate.js'
 import { classifyCostType } from '../lib/costType.js'
-import { buildPeriodColumns } from '../../src/lib/periods.js'
+import { buildPeriodColumns, parsePeriodHeader } from '../../src/lib/periods.js'
 import { periodsForRecords } from '../lib/periodStore.js'
 
 const router = express.Router()
@@ -75,7 +75,7 @@ router.get('/summary', async (req, res, next) => {
     const yearParam = req.query.year ? Number(req.query.year) : null
 
     const rows = await query(
-      `SELECT a.id AS id, a.po_date AS po_date, a.cost_type AS cost_type,
+      `SELECT a.id AS id, a.po_date AS po_date, a.source_headers AS source_headers, a.cost_type AS cost_type,
               a.department AS department, a.project_id AS project_id, a.project_name AS project_name,
               a.vendor_name AS vendor_name, a.category AS category,
               a.total_budget_fy AS budget, a.spend_fy AS spend, a.savings AS savings, a.excess AS excess
@@ -83,6 +83,14 @@ router.get('/summary', async (req, res, next) => {
     )
     const periodMap = await periodsForRecords(rows.map((row) => row.id))
     const allPeriods = Object.values(periodMap).flat()
+    const headerPeriods = rows.flatMap((row) => {
+      try {
+        const headers = JSON.parse(row.source_headers || '[]')
+        return Array.isArray(headers) ? headers.map(parsePeriodHeader).filter((period) => period?.year != null) : []
+      } catch {
+        return []
+      }
+    })
 
     const classified = rows.map((row) => {
       const period = classificationFromPoDate(row.po_date)
@@ -99,7 +107,11 @@ router.get('/summary', async (req, res, next) => {
       }
     })
 
-    const availableYears = [...new Set(classified.map((row) => row.year).filter((value) => value != null))].sort((a, b) => b - a)
+    const availableYears = [...new Set([
+      ...classified.map((row) => row.year).filter((value) => value != null),
+      ...allPeriods.map((period) => Number(period.year)).filter(Number.isInteger),
+      ...headerPeriods.map((period) => Number(period.year)).filter(Number.isInteger),
+    ])].sort((a, b) => b - a)
     const year = yearParam != null && Number.isFinite(yearParam) ? yearParam : availableYears[0] ?? null
 
     // Amounts for the selected reporting year only. A quarter with no stored
@@ -133,10 +145,6 @@ router.get('/summary', async (req, res, next) => {
           spend: hasNumber(row.spend),
           savings: hasNumber(row.savings),
           excess: hasNumber(row.excess),
-          costQ1: byQuarter.Q1 != null,
-          costQ2: byQuarter.Q2 != null,
-          costQ3: byQuarter.Q3 != null,
-          costQ4: byQuarter.Q4 != null,
           department: String(row.department == null ? '' : row.department).trim() !== '',
           project: String(row.project_name || row.project_id || '').trim() !== '',
         },
@@ -235,12 +243,7 @@ router.get('/summary', async (req, res, next) => {
     scoped.forEach((row) => {
       coverageKeys.forEach((key) => { if (row.present[key]) coverage[key] += 1 })
     })
-    // Quarter coverage counts records that actually carry a value for that
-    // quarter of the selected year, so a missing column is never a statistic.
-    QUARTERS.forEach((label) => {
-      coverage[`cost${label}`] = costScope.filter((row) => row.byQuarter[label] != null).length
-    })
-    coverage.cost = QUARTERS.reduce((total, label) => total + coverage[`cost${label}`], 0)
+    coverage.cost = costScope.filter((row) => row.periodCost != null).length
 
     // Quarterly expenditure comes from the year-wise periods of the selected
     // year, exactly as uploaded. Actual and forecast are reported separately.
@@ -256,7 +259,7 @@ router.get('/summary', async (req, res, next) => {
     })
 
     const fyForecast = fyRows.length ? fyForecastTotal : null
-    const periodColumns = buildPeriodColumns(allPeriods)
+    const periodColumns = buildPeriodColumns([...allPeriods, ...headerPeriods])
 
     res.json({
       filters: { type, year, quarter },

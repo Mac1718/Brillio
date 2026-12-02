@@ -6,9 +6,8 @@ import { buildPeriodColumns, periodAmount } from '../../src/lib/periods.js'
  * reimport flow: it survives editing, adding rows and re-sorting, so a
  * workbook is matched on identity rather than on row numbers.
  *
- * The exported register uses stable Cost Q1–Q4 fields. Year-specific quarter
- * amounts remain separately stored for reporting, while FY forecasts retain
- * their year-wise columns in the workbook.
+ * Quarterly and full-year amounts are exported as year-wise period columns;
+ * no fixed quarter fields are maintained on records.
  */
 const COLUMNS_BEFORE_PERIODS = [
   { key: 'department', label: 'Department', width: 18 },
@@ -30,13 +29,6 @@ const COLUMNS_BEFORE_PERIODS = [
   { key: 'employeeGl', label: 'Employee ID/GL', width: 16 },
 ]
 
-const QUARTER_COLUMNS = ['Q1', 'Q2', 'Q3', 'Q4'].map((quarter, index) => ({
-  key: `costQ${index + 1}`,
-  label: `Cost ${quarter}`,
-  width: 14,
-  type: 'currency',
-}))
-
 const COLUMNS_AFTER_PERIODS = [
   { key: 'totalBudgetFy', label: 'Total Budget FY', width: 16, type: 'currency' },
   { key: 'spendFy', label: 'Spend FY', width: 15, type: 'currency' },
@@ -56,7 +48,7 @@ const COLUMNS_AT_END = [
 ]
 
 /** Static part of the register, kept for callers that only need the labels. */
-export const EXPORT_COLUMNS = [...COLUMNS_BEFORE_PERIODS, ...QUARTER_COLUMNS, ...COLUMNS_AFTER_PERIODS, ...COLUMNS_AT_END]
+export const EXPORT_COLUMNS = [...COLUMNS_BEFORE_PERIODS, ...COLUMNS_AFTER_PERIODS, ...COLUMNS_AT_END]
 
 const CURRENCY_FORMAT = '"₹"#,##0.00'
 const DATE_FORMAT = 'yyyy-mm-dd'
@@ -100,9 +92,8 @@ function sheetColumns(customColumns, periodColumns) {
   }))
   return [
     ...COLUMNS_BEFORE_PERIODS,
-    ...QUARTER_COLUMNS,
     ...COLUMNS_AFTER_PERIODS,
-    ...dynamic.filter((column) => column.period.kind === 'fy'),
+    ...dynamic,
     ...COLUMNS_AT_END,
     ...customColumns.map((column) => ({
       key: column.key,
@@ -258,10 +249,10 @@ function readmeSheet() {
     ['3', 'Leave Record ID blank on a new row and brillo creates a new record when you upload the file.'],
     ['4', 'You may add your own columns. On import they become custom columns and are kept alongside the standard fields.'],
     ['5', 'Do not rename or delete the Record ID column.'],
-    ['6', 'Cost Q1–Q4 are the canonical quarter fields for the record PO Date year. Reporting retains year-specific quarter values separately, so selecting a reporting year never mixes periods.'],
+    ['6', 'Quarter amounts use year-wise columns such as Q1 26 A and Q2 26 F. New years are recognized automatically.'],
     ['7', 'FY columns such as FY\'26 F carry the full-year forecast for that year.'],
     ['8', 'Clearing a quarter cell removes that stored value. A year column that is absent from the file is left unchanged.'],
-    ['9', 'PO Date decides the reporting year and quarter, so a full date (YYYY-MM-DD) is required for a record to appear in a period.'],
+    ['9', 'PO Date classifies assessment counts; quarter amounts are reported under the year in their own column.'],
     ['10', 'Cost Type must read CAPEX or OPEX. Anything else is reported as unclassified rather than guessed.'],
   ]
   const ws = XLSX.utils.aoa_to_sheet(rows)
@@ -273,9 +264,12 @@ function readmeSheet() {
  * Builds the complete workbook. CAPEX / OPEX sheets exist only when the export
  * contains records of that type, so an empty sheet is never presented as data.
  */
-export function buildWorkbook({ records, customColumns = [], meta = {}, byQuarter = [] }) {
+export function buildWorkbook({ records, customColumns = [], meta = {}, byQuarter = [], periodDefinitions = [] }) {
   const workbook = XLSX.utils.book_new()
-  const periodColumnSet = buildPeriodColumns(records.flatMap((record) => record.periods || []))
+  const periodColumnSet = buildPeriodColumns([
+    ...records.flatMap((record) => record.periods || []),
+    ...periodDefinitions,
+  ])
 
   XLSX.utils.book_append_sheet(workbook, dataSheet(records, customColumns, periodColumnSet.columns), 'Consolidated Data')
 

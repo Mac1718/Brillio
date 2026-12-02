@@ -30,8 +30,8 @@ const typeTone = (type) => (type === 'CAPEX' ? 'blue' : type === 'OPEX' ? 'viole
  *
  * Read-only views over the assessment records imported at Assessment Records.
  * Every figure below is a direct sum of an Excel column on those rows:
- * Total Budget FY, Spend FY, Savings, Excess, Cost Q1–Q4, Department and
- * Project. A card or chart whose column has no values in the selected year is
+ * Total Budget FY, Spend FY, Savings, Excess, year-wise quarter periods,
+ * Department and Project. A card or chart whose column has no values in the selected year is
  * not rendered at all, and a blank cell is never treated as a zero amount.
  */
 export default function CostType({ type, notify, settings, refreshKey = 0, onChanged, navigate }) {

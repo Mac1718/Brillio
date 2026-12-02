@@ -106,84 +106,90 @@ after(async () => {
   if (dataDir && server?.exitCode !== null) fs.rmSync(dataDir, { recursive: true, force: true })
 })
 
-test('year-specific quarter headers map to canonical fields and preserve analytics/export years', async () => {
-  const cases = [
-    { shortYear: '26', year: 2026, projectId: 'QA-QTR-2026', values: [11, 22, 33, 44] },
-    { shortYear: '27', year: 2027, projectId: 'QA-QTR-2027', values: [111, 222, 333, 444] },
+test('quarterly imports stay year-specific through Budget, analytics and exports', async () => {
+  const projectId = 'QA-DYNAMIC-PERIODS'
+  const headers = [
+    'Department', 'Cost Type', 'Project ID', 'Project Name', 'Vendor Name', 'PO', 'PO Date',
+    'Q1 26 A', 'Q2 26 A', 'Q2 26 A (2)', 'Q1 27 F', 'Q4 2034 A', 'Q3 26 A', 'Q2 2042 A', 'Q4 26 X',
   ]
+  const values = [
+    'Engineering', 'OPEX', projectId, 'Dynamic year test', 'QA Quarter Vendor', 'PO-DYN',
+    '2025-04-15', 11, 22, 22, 111, 444, '', '', 999,
+  ]
+  const buffer = workbook([headers, values])
+  const preview = await upload(buffer, 'qa-dynamic-periods.xlsx', '/api/assessments/import/preview')
+  assert.equal(preview.response.status, 200)
+  assert.equal(Object.keys(preview.data.mapping).some((key) => /^costQ[1-4]$/.test(key)), false)
+  assert.deepEqual(
+    preview.data.periodColumns.map(({ label, year, quarter, valueType }) => [label, year, quarter, valueType]),
+    [
+      ['Q1 26 A', 2026, 'Q1', 'actual'],
+      ['Q2 26 A', 2026, 'Q2', 'actual'],
+      ['Q2 26 A (2)', 2026, 'Q2', 'actual'],
+      ['Q1 27 F', 2027, 'Q1', 'forecast'],
+      ['Q4 2034 A', 2034, 'Q4', 'actual'],
+      ['Q3 26 A', 2026, 'Q3', 'actual'],
+      ['Q2 2042 A', 2042, 'Q2', 'actual'],
+    ],
+  )
+  assert.equal(preview.data.duplicates.periods.length, 1)
+  assert.ok(preview.data.extraColumns.includes('Q4 26 X'))
 
-  for (const entry of cases) {
-    const quarterHeaders = ['Q1', 'Q2', 'Q3', 'Q4'].map((quarter) => `${quarter} ${entry.shortYear}`)
-    const headers = [
-      quarterHeaders[0], 'Department', 'Cost Type', 'Project ID', 'Project Name',
-      'Vendor Name', 'PO', 'PO Date', ...quarterHeaders.slice(1),
-    ]
-    const buffer = workbook([
-      headers,
-      [
-        entry.values[0], 'Engineering', 'OPEX', entry.projectId, `Quarter test ${entry.year}`,
-        'QA Quarter Vendor', `PO-${entry.year}`, `${entry.year}-04-15`, ...entry.values.slice(1),
-      ],
-    ])
+  const committed = await upload(buffer, 'qa-dynamic-periods.xlsx')
+  assert.equal(committed.response.status, 201, JSON.stringify(committed.data))
+  assert.equal(committed.data.summary.imported, 1)
+  const listing = await request(`/api/assessments?search=${projectId}`)
+  assert.equal(listing.data.total, 1)
+  const id = listing.data.items[0].id
+  const detail = await request(`/api/assessments/${id}`)
+  const periods = detail.data.item.periods
+  assert.deepEqual(
+    periods.map(({ year, quarter, valueType, amount }) => [year, quarter, valueType, amount]),
+    [
+      [2026, 'Q1', 'actual', 11],
+      [2026, 'Q2', 'actual', 22],
+      [2027, 'Q1', 'forecast', 111],
+      [2034, 'Q4', 'actual', 444],
+    ],
+  )
 
-    const preview = await upload(buffer, `qa-quarter-${entry.year}.xlsx`, '/api/assessments/import/preview')
-    assert.equal(preview.response.status, 200)
-    for (let index = 0; index < 4; index += 1) {
-      assert.equal(preview.data.mapping[`costQ${index + 1}`], headers.indexOf(quarterHeaders[index]))
-    }
-    assert.deepEqual(preview.data.extraColumns, [])
-    assert.deepEqual(preview.data.periodColumns.map((column) => column.year), Array(4).fill(entry.year))
-    assert.deepEqual(preview.data.rows[0].record.periods.map((period) => period.amount), entry.values)
+  const analytics2026 = await request('/api/analytics?year=2026')
+  assert.equal(analytics2026.response.status, 200)
+  assert.ok(analytics2026.data.availableYears.includes(2034))
+  assert.ok(analytics2026.data.availableYears.includes(2042))
+  assert.equal(analytics2026.data.financial.quarters.find((row) => row.name === 'Q1').cost, 11)
+  assert.equal(analytics2026.data.financial.quarters.find((row) => row.name === 'Q2').cost, 22)
+  assert.equal(analytics2026.data.financial.quarters.find((row) => row.name === 'Q3').cost, 0)
+  const analytics2027 = await request('/api/analytics?year=2027')
+  assert.equal(analytics2027.data.financial.quarters.find((row) => row.name === 'Q1').forecast, 111)
+  const financial2042 = await request('/api/financial/summary?year=2042')
+  assert.ok(financial2042.data.availableYears.includes(2042))
+  assert.ok(financial2042.data.periodColumns.some((column) => column.label === "Q2'42 A"))
 
-    const before = await request(`/api/financial/summary?year=${entry.year}&quarter=Q1&type=OPEX`)
-    assert.equal(before.response.status, 200)
-    const committed = await upload(buffer, `qa-quarter-${entry.year}.xlsx`)
-    assert.equal(committed.response.status, 201)
-    assert.equal(committed.data.summary.imported, 1)
+  const source = await request('/api/assessments/source?pageSize=200')
+  const dynamicLabels = source.data.columns.filter((column) => column.kind === 'period').map((column) => column.label)
+  assert.deepEqual(dynamicLabels, ["Q1'26 A", "Q2'26 A", "Q3'26 A", "Q1'27 F", "Q4'34 A", "Q2'42 A"])
+  assert.equal(dynamicLabels.some((label) => /^Cost Q[1-4]$/.test(label)), false)
+  const sourceRecord = source.data.items.find((item) => item.projectId === projectId)
+  const q1Column = source.data.columns.find((column) => column.label === "Q1'26 A" && column.kind === 'period')
+  const q3Column = source.data.columns.find((column) => column.label === "Q3'26 A" && column.kind === 'period')
+  assert.equal(sourceRecord.values[q1Column.key], 11)
+  assert.equal(sourceRecord.values[q3Column.key] ?? null, null)
 
-    const listing = await request(`/api/assessments?search=${entry.projectId}`)
-    assert.equal(listing.data.total, 1)
-    const id = listing.data.items[0].id
-    const detail = await request(`/api/assessments/${id}`)
-    assert.deepEqual(
-      detail.data.item.periods.filter((period) => period.kind === 'quarter').map(({ year, quarter, amount }) => [year, quarter, amount]),
-      entry.values.map((amount, index) => [entry.year, `Q${index + 1}`, amount]),
-    )
+  const budget = await download(`/api/assessments/source?download=all&format=xlsx&ids=${id}`)
+  assert.equal(budget.response.status, 200)
+  const budgetRows = XLSX.utils.sheet_to_json(XLSX.read(budget.buffer, { type: 'buffer' }).Sheets.Budget, { header: 1, defval: '' })
+  const budgetHeaders = budgetRows[0].map((cell) => String(cell).trim())
+  assert.equal(budgetRows.length, 2)
+  assert.equal(budgetHeaders.includes('Cost - Q1'), false)
+  for (const label of dynamicLabels) assert.ok(budgetHeaders.includes(label))
+  assert.equal(budgetRows[1][budgetHeaders.indexOf("Q1'26 A")], 11)
+  assert.equal(budgetRows[1][budgetHeaders.indexOf("Q1'27 F")], 111)
 
-    const source = await request('/api/assessments/source?pageSize=200')
-    const labels = source.data.columns.map((column) => column.label)
-    for (let index = 1; index <= 4; index += 1) {
-      assert.equal(labels.filter((label) => label === `Cost Q${index}`).length, 1)
-      assert.equal(labels.some((label) => new RegExp(`^Q${index} ${entry.shortYear}$`).test(label)), false)
-      assert.equal(labels.some((label) => new RegExp(`^Q${index}'${entry.shortYear}`).test(label)), false)
-    }
-    const sourceRecord = source.data.items.find((item) => item.projectId === entry.projectId)
-    for (let index = 1; index <= 4; index += 1) {
-      assert.equal(sourceRecord.values[`raw|Cost Q${index}`], entry.values[index - 1])
-    }
-
-    const after = await request(`/api/financial/summary?year=${entry.year}&quarter=Q1&type=OPEX`)
-    assert.equal(after.data.summary.cost - before.data.summary.cost, entry.values[0])
-
-    const budget = await download(`/api/assessments/export?scope=selected&ids=${id}`)
-    assert.equal(budget.response.status, 200)
-    const budgetRows = XLSX.utils.sheet_to_json(XLSX.read(budget.buffer, { type: 'buffer' }).Sheets.Budget, { header: 1, defval: '' })
-    const budgetHeaders = budgetRows[0].map((cell) => String(cell).trim())
-    assert.equal(budgetHeaders[0], 'Department')
-    for (let index = 1; index <= 4; index += 1) {
-      assert.equal(budgetHeaders.filter((label) => label === `Cost Q${index}`).length, 1)
-      assert.equal(budgetHeaders.some((label) => new RegExp(`^Q${index} ?['’]?${entry.shortYear}`).test(label)), false)
-      assert.equal(Number(budgetRows[1][budgetHeaders.indexOf(`Cost Q${index}`)]), entry.values[index - 1])
-    }
-
-    const full = await download(`/api/excel/export?scope=selection&ids=${id}`)
-    assert.equal(full.response.status, 200)
-    const fullBook = XLSX.read(full.buffer, { type: 'buffer' })
-    const fullHeaders = XLSX.utils.sheet_to_json(fullBook.Sheets['Consolidated Data'], { header: 1, defval: '' })[0]
-    assert.equal(fullHeaders[0], 'Department')
-    for (let index = 1; index <= 4; index += 1) {
-      assert.equal(fullHeaders.filter((label) => label === `Cost Q${index}`).length, 1)
-    }
-    assert.equal(fullHeaders.some((label) => /^Q[1-4]['’]?\d{2}/.test(String(label))), false)
-  }
+  const full = await download(`/api/excel/export?scope=selection&ids=${id}`)
+  assert.equal(full.response.status, 200)
+  const fullBook = XLSX.read(full.buffer, { type: 'buffer' })
+  const fullHeaders = XLSX.utils.sheet_to_json(fullBook.Sheets['Consolidated Data'], { header: 1, defval: '' })[0]
+  assert.equal(fullHeaders.includes('Cost Q1'), false)
+  for (const label of dynamicLabels) assert.ok(fullHeaders.includes(label))
 })

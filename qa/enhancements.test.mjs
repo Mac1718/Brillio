@@ -108,11 +108,13 @@ describe('quarterly financial summary', () => {
     capex = await create({
       assetId: 'A-100', name: 'Laptop fleet', department: 'IT', costType: 'CAPEX',
       projectId: 'P-1', projectName: 'Refresh', memo: 'Capital', poDate: '2025-02-10',
-      costQ1: 100000, totalBudgetFy: 500000, spendFy: 400000, savings: 20000, vendorName: 'Acme Ltd',
+      periods: [{ kind: 'quarter', year: 2025, quarter: 'Q1', valueType: 'actual', amount: 100000 }],
+      totalBudgetFy: 500000, spendFy: 400000, savings: 20000, vendorName: 'Acme Ltd',
     })
     opex = await create({
       assetId: 'A-200', name: 'Licences', department: 'Finance', costType: 'opex',
-      projectId: 'P-2', memo: 'Operating', poDate: '2025-05-05', costQ2: 200000,
+      projectId: 'P-2', memo: 'Operating', poDate: '2025-05-05',
+      periods: [{ kind: 'quarter', year: 2025, quarter: 'Q2', valueType: 'actual', amount: 200000 }],
       totalBudgetFy: 300000, spendFy: 250000, vendorName: 'Acme Ltd',
     })
     unclassified = await create({
@@ -216,10 +218,9 @@ describe('Excel export and reimport', () => {
     assert.equal(workbookHeaders[0], 'Department')
     assert.ok(workbookHeaders.includes('Record ID'))
     assert.ok(workbookHeaders.includes('Budget Owner'))
-    for (let quarter = 1; quarter <= 4; quarter += 1) {
-      assert.equal(workbookHeaders.filter((label) => label === `Cost Q${quarter}`).length, 1)
-    }
-    assert.equal(workbookHeaders.some((label) => /^Q[1-4]['’]?\d{2}/.test(String(label))), false)
+    assert.equal(workbookHeaders.some((label) => /^Cost Q[1-4]$/.test(String(label))), false)
+    assert.equal(workbookHeaders.filter((label) => label === "Q1'25 A").length, 1)
+    assert.equal(workbookHeaders.filter((label) => label === "Q2'25 A").length, 1)
   })
 
   test('an edited workbook previews only the changed fields, then commits', async () => {

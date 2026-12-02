@@ -1,0 +1,37 @@
+{
+  "projectType": "webapp",
+  "setup": [],
+  "assertions": [
+    {
+      "name": "production-build",
+      "kind": "process",
+      "command": "C:\\nodejs\\node.exe",
+      "args": ["C:\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", "run", "build"],
+      "prependPath": ["C:\\nodejs"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "tests-pass",
+      "kind": "process",
+      "command": "C:\\nodejs\\node.exe",
+      "args": ["C:\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", "run", "test:api"],
+      "prependPath": ["C:\\nodejs"],
+      "verificationMethod": "test-results",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "dev-server-home-200",
+      "kind": "http-probe",
+      "startCommand": "C:\\nodejs\\node.exe",
+      "startArgs": ["C:\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", "run", "dev", "--", "--host", "127.0.0.1", "--port", "5202", "--strictPort"],
+      "prependPath": ["C:\\nodejs"],
+      "url": "http://127.0.0.1:5202/",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    }
+  ]
+}

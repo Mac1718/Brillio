@@ -11,13 +11,12 @@ import {
   oneLine,
   formatDate,
   money,
-  cell,
   sectionTitle,
   detailTable,
-  dataTable,
   heroBand,
   corporateDocument,
 } from './pdfTemplate.js'
+import { buildPeriodColumns, periodAmount } from '../../src/lib/periods.js'
 
 /**
  * Individual assessment and software-licence PDFs.
@@ -42,6 +41,10 @@ function assessmentDocument(record) {
   const generated = formatDate(new Date().toISOString())
   const label = record.assetId || record.serial || record.projectId || record.memo || record.name || 'Assessment record'
   const period = [record.assessmentYear, record.assessmentQuarter].filter(Boolean).join(' ') || 'Not classified'
+  const periodRows = buildPeriodColumns(record.periods || []).columns.map((column) => [
+    column.longLabel,
+    money(periodAmount(record.periods || [], column)),
+  ])
 
   return documentShell({
     title: record.name || label,
@@ -90,28 +93,12 @@ function assessmentDocument(record) {
         ['Memo', text(record.memo)],
       ]),
       sectionTitle('Financials'),
-      dataTable(
-        [
-          { label: 'Q1', width: '14%' },
-          { label: 'Q2', width: '14%' },
-          { label: 'Q3', width: '14%' },
-          { label: 'Q4', width: '14%' },
-          { label: 'Total budget', width: '16%' },
-          { label: 'Spend', width: '14%' },
-          { label: 'Savings', width: '14%' },
-        ],
-        [
-          [
-            cell(money(record.costQ1)),
-            cell(money(record.costQ2)),
-            cell(money(record.costQ3)),
-            cell(money(record.costQ4)),
-            cell(money(record.totalBudgetFy)),
-            cell(money(record.spendFy)),
-            cell(money(record.savings)),
-          ],
-        ],
-      ),
+      detailTable([
+        ...periodRows,
+        ['Total budget FY', money(record.totalBudgetFy)],
+        ['Spend FY', money(record.spendFy)],
+        ['Savings', money(record.savings)],
+      ]),
       {
         margin: [0, 8, 0, 0],
         ...detailTable([
@@ -217,9 +204,129 @@ export async function renderAssessmentPdf(record) {
   return pdfMake.createPdf(assessmentDocument(record)).getBuffer()
 }
 
+function budgetFieldsTable(fields) {
+  const body = [
+    [
+      { text: 'Field', bold: true, color: '#ffffff', fillColor: BRAND, margin: [8, 6, 8, 6] },
+      { text: 'Value', bold: true, color: '#ffffff', fillColor: BRAND, margin: [8, 6, 8, 6] },
+    ],
+    ...fields.map(({ label, value }, index) => [
+      { text: label, bold: true, color: MUTED, fillColor: index % 2 ? '#ffffff' : SOFT, margin: [8, 5, 8, 5] },
+      { text: value == null ? '' : String(value), color: BODY, fillColor: index % 2 ? '#ffffff' : SOFT, margin: [8, 5, 8, 5] },
+    ]),
+  ]
+  return {
+    table: { headerRows: 1, widths: ['28%', '72%'], body },
+    layout: {
+      hLineWidth: () => 0.5,
+      vLineWidth: () => 0.5,
+      hLineColor: () => LINE,
+      vLineColor: () => LINE,
+      paddingLeft: () => 0,
+      paddingRight: () => 0,
+      paddingTop: () => 0,
+      paddingBottom: () => 0,
+    },
+  }
+}
+
+export async function renderBudgetRecordPdf(fields) {
+  preparePdf()
+  const document = {
+    pageSize: 'A4',
+    pageOrientation: 'landscape',
+    pageMargins: [32, 32, 32, 32],
+    defaultStyle: { font: 'Roboto', fontSize: 9, color: BODY },
+    content: [
+      { text: 'Budget Record', fontSize: 19, bold: true, color: INK, margin: [0, 0, 0, 5] },
+      { text: 'Application Budget · Individual record export', fontSize: 9, color: MUTED, margin: [0, 0, 0, 14] },
+      budgetFieldsTable(fields),
+    ],
+  }
+  return pdfMake.createPdf(document).getBuffer()
+}
+
+export async function renderBudgetRecordsPdf(records) {
+  preparePdf()
+  const content = [
+    { text: 'Budget Data', fontSize: 19, bold: true, color: INK, margin: [0, 0, 0, 5] },
+    { text: 'Application Budget · Exported records', fontSize: 9, color: MUTED, margin: [0, 0, 0, 14] },
+  ]
+  records.forEach((record, index) => {
+    content.push({
+      text: record.title || `Record ${index + 1}`,
+      fontSize: 12,
+      bold: true,
+      color: INK,
+      margin: [0, 10, 0, 6],
+      ...(index ? { pageBreak: 'before' } : {}),
+    })
+    content.push(budgetFieldsTable(record.fields))
+  })
+  const document = {
+    pageSize: 'A4',
+    pageOrientation: 'landscape',
+    pageMargins: [32, 32, 32, 32],
+    defaultStyle: { font: 'Roboto', fontSize: 9, color: BODY },
+    content,
+  }
+  return pdfMake.createPdf(document).getBuffer()
+}
+
 export async function renderSoftwarePdf(record) {
   preparePdf()
   return pdfMake.createPdf(softwareDocument(record)).getBuffer()
+}
+
+export async function renderSoftwareRecordsPdf(headers, rows) {
+  preparePdf()
+  const body = [
+    headers.map((header) => ({
+      text: String(header),
+      bold: true,
+      color: '#ffffff',
+      fillColor: BRAND,
+      fontSize: 8,
+      margin: [5, 6, 5, 6],
+    })),
+    ...rows.map((row, rowIndex) =>
+      headers.map((_, columnIndex) => ({
+        text: row[columnIndex] == null ? '' : String(row[columnIndex]),
+        color: BODY,
+        fillColor: rowIndex % 2 ? '#ffffff' : SOFT,
+        fontSize: 7,
+        margin: [5, 5, 5, 5],
+      })),
+    ),
+  ]
+  const document = {
+    pageSize: 'A4',
+    pageOrientation: 'landscape',
+    pageMargins: [24, 28, 24, 28],
+    defaultStyle: { font: 'Roboto', fontSize: 7, color: BODY },
+    content: [
+      { text: 'SAM Software Records', fontSize: 17, bold: true, color: INK, margin: [0, 0, 0, 5] },
+      { text: 'Software Asset Management · Exported records', fontSize: 8, color: MUTED, margin: [0, 0, 0, 12] },
+      {
+        table: {
+          headerRows: 1,
+          widths: headers.map(() => '*'),
+          body,
+        },
+        layout: {
+          hLineWidth: () => 0.5,
+          vLineWidth: () => 0.5,
+          hLineColor: () => LINE,
+          vLineColor: () => LINE,
+          paddingLeft: () => 0,
+          paddingRight: () => 0,
+          paddingTop: () => 0,
+          paddingBottom: () => 0,
+        },
+      },
+    ],
+  }
+  return pdfMake.createPdf(document).getBuffer()
 }
 
 export const safeName = (value, fallback = 'Record') => {

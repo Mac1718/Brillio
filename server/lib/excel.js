@@ -205,10 +205,6 @@ function inputFromCells(cells, mapping, extras = {}) {
     memo: valueAt(cells, mapping, 'memo'),
     bau: valueAt(cells, mapping, 'bau'),
     remarks: valueAt(cells, mapping, 'remarks'),
-    costQ1: valueAt(cells, mapping, 'costQ1'),
-    costQ2: valueAt(cells, mapping, 'costQ2'),
-    costQ3: valueAt(cells, mapping, 'costQ3'),
-    costQ4: valueAt(cells, mapping, 'costQ4'),
     totalBudgetFy: valueAt(cells, mapping, 'totalBudgetFy'),
     spendFy: valueAt(cells, mapping, 'spendFy'),
     savings: valueAt(cells, mapping, 'savings'),
@@ -222,10 +218,9 @@ function inputFromCells(cells, mapping, extras = {}) {
 }
 
 /**
- * Header matching is case-insensitive and whitespace-insensitive everywhere
- * (normalizeHeader lowercases and strips separators), so "Cost Q1", "COST Q1"
- * and " cost  q1 " all resolve to the same field. Two columns that normalise to
- * the same thing are therefore genuine duplicates and worth flagging.
+ * Header matching is case-insensitive and whitespace-insensitive everywhere.
+ * Two columns that normalise to the same thing are therefore genuine
+ * duplicates and worth flagging.
  */
 function detectDuplicateHeaders(headers) {
   // cleanHeaders() suffixes a repeated label with " (2)" so React keys and
@@ -276,12 +271,9 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
     : sniffCostTypeColumn(structure.headers, structure.rows, mapping)
   if (sniffedCostType) mapping.costType = sniffedCostType.index
 
-  // Year-wise quarterly columns. A plain "Cost - Q1" heading carries no year,
-  // so it keeps using the legacy record-year mapping; only a header that states
-  // its own year ("Q1'26 A") becomes an explicit period column.
+  // Quarter headers with an omitted year fall back to the row's PO Date year.
   const detected = detectPeriodColumns(structure.headers)
-  const mappedColumns = new Set(Object.values(mapping))
-  const periodColumns = detected.columns.filter((column) => !(column.year == null && mappedColumns.has(column.index)))
+  const periodColumns = detected.columns
   const extras = detectExtras(sheets, sheetName)
 
   if (structure.rows.length > MAX_SHEET_ROWS) {
@@ -461,10 +453,6 @@ export function toPreviewPayload(analysis, existingKeys, { limit = 200 } = {}) {
       memo: row.record.memo,
       bau: row.record.bau,
       remarks: row.record.remarks,
-      costQ1: row.record.costQ1,
-      costQ2: row.record.costQ2,
-      costQ3: row.record.costQ3,
-      costQ4: row.record.costQ4,
       totalBudgetFy: row.record.totalBudgetFy,
       spendFy: row.record.spendFy,
       savings: row.record.savings,
@@ -474,10 +462,6 @@ export function toPreviewPayload(analysis, existingKeys, { limit = 200 } = {}) {
       pr: row.record.pr,
       prDate: row.record.prDate,
       employeeGl: row.record.employeeGl,
-      costQ1: row.record.costQ1,
-      costQ2: row.record.costQ2,
-      costQ3: row.record.costQ3,
-      costQ4: row.record.costQ4,
       periods: row.record.periods,
     },
   }))

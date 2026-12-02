@@ -103,20 +103,6 @@ export function periodSignature(periods = []) {
     .join('; ')
 }
 
-/** The four historical Cost Q1–Q4 columns mirror the record-year actuals. */
-export function legacyQuarterValues(periods = [], year) {
-  const out = { costQ1: null, costQ2: null, costQ3: null, costQ4: null }
-  const targetYear = year == null ? null : Number(year)
-  for (const period of periods || []) {
-    if (period.kind !== 'quarter' || period.valueType !== 'actual') continue
-    if (targetYear != null && period.year !== targetYear) continue
-    const key = `cost${period.quarter}`
-    if (!(key in out)) continue
-    if (out[key] == null) out[key] = period.amount
-  }
-  return out
-}
-
 /** "Q1'26 A", "Q3'27 F", "FY'26 F" — the approved short label. */
 export function formatPeriodLabel(period = {}) {
   const kind = periodKind(period.kind)
@@ -134,9 +120,9 @@ export function formatPeriodLong(period = {}) {
   return kind === 'fy' ? `FY ${period.year} forecast` : `${period.quarter} ${period.year} ${type.toLowerCase()}`
 }
 
-/** Finds a first 2- or 4-digit year inside a header, never a quarter number. */
+/** Finds a 2- or 4-digit year inside a header, never a quarter number. */
 function extractYear(text) {
-  const match = String(text).match(/(?:^|[^0-9])((?:19|20)?\d{2})(?![0-9])/)
+  const match = String(text).match(/(?:^|[^0-9])(\d{4}|\d{2})(?![0-9])/)
   if (!match) return null
   const raw = match[1]
   let year = Number(raw)
@@ -149,6 +135,7 @@ function extractValueType(text) {
   if (/\b(forecast|forecasted|fc|est|estimate|estimated|projected|projection)\b/.test(lower)) return 'forecast'
   const trailing = lower.match(/(?:^|\s)([af])\s*$/)
   if (trailing) return trailing[1] === 'f' ? 'forecast' : 'actual'
+  if (/(?:^|\s)\d{2,4}\s+[a-z]\s*$/i.test(text)) return null
   return 'actual'
 }
 
@@ -158,18 +145,21 @@ function extractValueType(text) {
  * standard columns keep flowing through the ordinary field mapping.
  */
 export function parsePeriodHeader(header) {
-  const text = String(header ?? '').trim()
+  const text = String(header ?? '').trim().replace(/\s+\(\d+\)\s*$/, '').trim()
   if (!text) return null
   const normalized = text.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim()
 
+  if (/\bQ\s*[1-4]\s*[-–]\s*Q\s*[1-4]\b/i.test(text)) return null
   const quarterMatch = text.match(/\bQ\s*([1-4])\b/i)
   if (quarterMatch) {
     const rest = text.replace(quarterMatch[0], ' ')
+    const valueType = extractValueType(text)
+    if (!valueType) return null
     return {
       kind: 'quarter',
       quarter: `Q${quarterMatch[1]}`,
       year: extractYear(rest),
-      valueType: extractValueType(text),
+      valueType,
       header: text,
     }
   }

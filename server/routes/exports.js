@@ -6,6 +6,7 @@ import { createZip } from '../lib/zip.js'
 import { assessmentFilename, renderAssessmentPdf, renderSoftwarePdf, softwareFilename, safeName } from '../lib/recordPdf.js'
 import { loadVendorPdfBundle } from '../lib/vendorPdfData.js'
 import { vendorPdfFilename } from '../lib/vendorPdf.js'
+import { periodsForRecords } from '../lib/periodStore.js'
 import { BASE_SELECT, shapeAssessment } from './assessments.js'
 import { shapeSoftware } from './software.js'
 
@@ -44,9 +45,10 @@ function uniqueName(used, name) {
   return next
 }
 
-async function buildEntry(module, row, now) {
+async function buildEntry(module, row, now, periodMap = {}) {
   if (module === 'assessments') {
     const record = shapeAssessment(row)
+    record.periods = periodMap[record.id] || []
     return { name: assessmentFilename(record), data: await renderAssessmentPdf(record) }
   }
   if (module === 'software') {
@@ -85,11 +87,14 @@ router.post('/zip', async (req, res, next) => {
 
     if (!rows.length) throw new HttpError(404, 'None of the selected records exist any more')
 
+    const periodMap = module === 'assessments'
+      ? await periodsForRecords(rows.map((row) => row.id))
+      : {}
     const now = new Date()
     const used = new Set()
     const files = []
     for (const row of rows) {
-      const built = await buildEntry(module, row, now)
+      const built = await buildEntry(module, row, now, periodMap)
       files.push({ name: uniqueName(used, built.name), data: built.data })
     }
 

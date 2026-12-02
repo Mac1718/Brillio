@@ -1,5 +1,3 @@
-import { parsePeriodHeader } from './periods.js'
-
 // Field definitions and fuzzy header detection.
 // Every supported asset column is described here; detection is data-driven.
 
@@ -218,7 +216,7 @@ export const ASSET_FIELDS = [
     key: 'projectName',
     label: 'Project Name',
     type: 'text',
-    synonyms: ['project name', 'project title', 'project description'],
+    synonyms: ['project name', 'proj name', 'project title', 'project description'],
   },
   {
     key: 'memo',
@@ -264,30 +262,6 @@ export const ASSET_FIELDS = [
       'gl number',
       'gl',
     ],
-  },
-  {
-    key: 'costQ1',
-    label: 'Cost Q1',
-    type: 'number',
-    synonyms: ['cost q1', 'q1 cost', 'quarter 1 cost', 'cost quarter 1'],
-  },
-  {
-    key: 'costQ2',
-    label: 'Cost Q2',
-    type: 'number',
-    synonyms: ['cost q2', 'q2 cost', 'quarter 2 cost', 'cost quarter 2'],
-  },
-  {
-    key: 'costQ3',
-    label: 'Cost Q3',
-    type: 'number',
-    synonyms: ['cost q3', 'q3 cost', 'quarter 3 cost', 'cost quarter 3'],
-  },
-  {
-    key: 'costQ4',
-    label: 'Cost Q4',
-    type: 'number',
-    synonyms: ['cost q4', 'q4 cost', 'quarter 4 cost', 'cost quarter 4'],
   },
   {
     key: 'totalBudgetFy',
@@ -350,12 +324,8 @@ export const ASSET_FIELDS = [
 ]
 
 /**
- * The finalized standard logical columns, in the approved order.
- *
- * Q1–Q4 are year-wise groups, not four fixed fields: each financial year and
- * value type (actual/forecast) present in the data becomes its own four
- * columns, and FY Forecast is likewise stored once per year. Those columns are
- * therefore described by the period model rather than by a single field key.
+ * The finalized standard record fields, in the approved order. Dynamic
+ * year-wise cost periods are described by the period model instead.
  */
 export const STANDARD_ASSESSMENT_KEYS = [
   'department',
@@ -378,7 +348,6 @@ export const STANDARD_ASSESSMENT_KEYS = [
   'prDate',
 ]
 
-/** The 23 approved logical columns (Q1–Q4 and FY Forecast are year-wise). */
 export const STANDARD_LOGICAL_LABELS = [
   'Department',
   'Cost Type',
@@ -390,10 +359,6 @@ export const STANDARD_LOGICAL_LABELS = [
   'Vendor Name / Role',
   'Remarks',
   'Employee ID/GL',
-  'Q1 – Year-wise',
-  'Q2 – Year-wise',
-  'Q3 – Year-wise',
-  'Q4 – Year-wise',
   'Total Budget FY',
   'Spend FY',
   'Savings',
@@ -402,7 +367,6 @@ export const STANDARD_LOGICAL_LABELS = [
   'PO Date',
   'PR #',
   'PR Date',
-  'FY Forecast',
 ]
 
 export const STANDARD_COLUMN_COUNT = STANDARD_LOGICAL_LABELS.length
@@ -468,11 +432,6 @@ export function detectMapping(headers, fields = ASSET_FIELDS) {
         if (s > 0) pairs.push({ field: field.key, colIndex, score: s })
       })
     })
-    const period = parsePeriodHeader(rawHeader)
-    if (period?.kind === 'quarter' && period.year != null) {
-      const field = `cost${period.quarter}`
-      if (fields.some((entry) => entry.key === field)) pairs.push({ field, colIndex, score: 800 })
-    }
   })
   pairs.sort((a, b) => b.score - a.score)
 

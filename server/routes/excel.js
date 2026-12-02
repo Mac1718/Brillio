@@ -53,6 +53,7 @@ router.get('/export', async (req, res, next) => {
       .filter(Boolean)
 
     let rows = await query(`${BASE_SELECT} ORDER BY COALESCE(a.po_date, '') DESC, a.created_at DESC`)
+    const sourceHeadersById = new Map(rows.map((row) => [row.id, row.source_headers]))
     let records = rows.map(shapeAssessment)
 
     if (scope === 'selection') {
@@ -81,6 +82,14 @@ router.get('/export', async (req, res, next) => {
     // workbook can carry every financial year it holds, not just the PO year.
     const periods = isTemplate ? {} : await periodsForRecords(records.map((record) => record.id))
     records = records.map((record) => ({ ...record, periods: periods[record.id] || [] }))
+    const periodDefinitions = records.flatMap((record) => {
+      try {
+        const headers = JSON.parse(sourceHeadersById.get(record.id) || '[]')
+        return Array.isArray(headers) ? headers.map(parsePeriodHeader).filter((period) => period?.year != null) : []
+      } catch {
+        return []
+      }
+    })
 
     const customColumns = isTemplate ? [] : await listCustomColumns('assessments')
     const values = isTemplate ? {} : await customValuesForRecords(records.map((record) => record.id))
@@ -116,6 +125,7 @@ router.get('/export', async (req, res, next) => {
       records: withCustom,
       customColumns,
       byQuarter,
+      periodDefinitions,
       meta: {
         title: isTemplate ? 'Blank register template' : scope === 'capex' ? 'CAPEX records' : scope === 'opex' ? 'OPEX records' : 'Consolidated records',
         period: periodLabel,
@@ -317,18 +327,7 @@ async function analyseSync(buffer, fileName) {
   const vendors = new Map((await query('SELECT id, name, name_normalized FROM vendors')).map((row) => [row.name_normalized, row]))
   const periodMap = await periodsForRecords([...existing.keys()])
 
-  // A plain Cost Q1 column is the record-year actual quarter, so it is read as
-  // a period too: old workbooks keep round-tripping while year-stamped columns
-  // (Q1'26 A) are read exactly as written.
-  const legacyPeriodColumns = ['Q1', 'Q2', 'Q3', 'Q4']
-    .map((quarter, index) => {
-      const column = parsed.standard[`costQ${index + 1}`]
-      return column == null
-        ? null
-        : { index: column, kind: 'quarter', quarter, year: null, valueType: 'actual', label: `Cost ${quarter}` }
-    })
-    .filter(Boolean)
-  const periodColumns = [...parsed.periodColumns, ...legacyPeriodColumns]
+  const periodColumns = parsed.periodColumns
 
   const results = []
   const seenNewKeys = new Set()

@@ -1195,6 +1195,80 @@ describe('software (SAM)', () => {
     assert.equal(costed.custom[key], 'CC-100')
     assert.equal(blankCost.custom[key], undefined)
 
+    for (const format of ['xlsx', 'ods']) {
+      const response = await fetch(
+        `${BASE}/api/software/export?format=${format}&search=Costed%20App&sort=name-asc`,
+        { headers: { Cookie: cookies.admin } },
+      )
+      assert.equal(response.status, 200)
+      assert.match(response.headers.get('content-type'), format === 'ods' ? /opendocument\.spreadsheet/ : /spreadsheetml/)
+      assert.match(response.headers.get('content-disposition'), new RegExp(`SAM_Software_Records_.*\\.${format}`))
+      assert.equal(response.headers.get('x-record-count'), '2')
+      const book = XLSX.read(Buffer.from(await response.arrayBuffer()), { type: 'buffer' })
+      const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, raw: true })
+      const exportHeaders = rows[0]
+      const exported = rows.find((row) => row[exportHeaders.indexOf('Software Name')] === 'Costed App')
+      assert.ok(exportHeaders.includes('Cost Center'))
+      assert.equal(exported[exportHeaders.indexOf('Cost Center')], 'CC-100')
+    }
+
+    const singleColumnParams = new URLSearchParams({
+      format: 'xlsx',
+      search: 'Costed App',
+      sort: 'name-asc',
+      columnKeys: `custom|${key}`,
+    })
+    const singleColumnResponse = await fetch(`${BASE}/api/software/export?${singleColumnParams}`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(singleColumnResponse.status, 200)
+    const singleColumnBook = XLSX.read(Buffer.from(await singleColumnResponse.arrayBuffer()), { type: 'buffer' })
+    const singleColumnRows = XLSX.utils.sheet_to_json(singleColumnBook.Sheets['Software Records'], { header: 1, defval: '' })
+    assert.deepEqual(singleColumnRows, [['Cost Center'], ['CC-100'], ['']])
+
+    const multiColumnParams = new URLSearchParams({
+      format: 'xlsx',
+      search: 'Costed App',
+      sort: 'name-asc',
+      columnKeys: [`name`, `custom|${key}`, 'expiryDate'].join(','),
+    })
+    const multiColumnResponse = await fetch(`${BASE}/api/software/export?${multiColumnParams}`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(multiColumnResponse.status, 200)
+    const multiColumnBook = XLSX.read(Buffer.from(await multiColumnResponse.arrayBuffer()), { type: 'buffer', cellNF: true })
+    const multiColumnSheet = multiColumnBook.Sheets['Software Records']
+    const multiColumnRows = XLSX.utils.sheet_to_json(multiColumnSheet, { header: 1, defval: '' })
+    assert.deepEqual(multiColumnRows, [
+      ['Software Name', 'Cost Center', 'Expire Date'],
+      ['Costed App', 'CC-100', 46082],
+      ['Costed App Two', '', ''],
+    ])
+    assert.equal(multiColumnSheet.C2.z, 'yyyy-mm-dd')
+
+    const pdfParams = new URLSearchParams({
+      format: 'pdf',
+      search: 'Costed App',
+      sort: 'name-asc',
+      columnKeys: [`name`, `custom|${key}`].join(','),
+    })
+    const pdfResponse = await fetch(`${BASE}/api/software/export?${pdfParams}`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(pdfResponse.status, 200)
+    assert.match(pdfResponse.headers.get('content-type'), /application\/pdf/)
+    assert.equal(pdfResponse.headers.get('x-record-count'), '2')
+    assert.match(pdfResponse.headers.get('content-disposition'), /SAM_Software_Records_.*\.pdf/)
+    assert.equal(Buffer.from(await pdfResponse.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+
+    const fullPdfResponse = await fetch(
+      `${BASE}/api/software/export?format=pdf&search=Costed%20App&sort=name-asc`,
+      { headers: { Cookie: cookies.admin } },
+    )
+    assert.equal(fullPdfResponse.status, 200)
+    assert.equal(fullPdfResponse.headers.get('x-record-count'), '2')
+    assert.equal(Buffer.from(await fullPdfResponse.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+
     // Clearing the value stores nothing rather than a dash.
     const edited = await api(`/api/software/${costed.id}`, {
       method: 'PATCH',
@@ -1575,6 +1649,34 @@ describe('budget excel export', () => {
     assert.equal(amountSheet.A1.v, 'QA Export Cost')
     assert.equal(amountSheet.A2.v, 42.5)
     assert.equal(amountSheet.A2.z, '"₹"#,##0.00')
+  })
+
+  test('downloads one Budget record with standard and dynamic period columns in XLSX and PDF formats', async () => {
+    const expectedHeaders = [
+      'Department', 'Cost Type', 'Project ID', 'Proj Name', 'Category', 'Memo/Description', 'BAU',
+      'Vendor Name', 'Remarks', 'Total of Q1-Q4',
+      'Total Budget FY', 'Spend', 'Savings', 'Difference of Total Budget vs Spend', 'Excess',
+      'Excess of Total Budget vs Spend', 'PO #', 'PO Date', 'PR #', 'PR Date',
+    ]
+    const xlsxQuery = new URLSearchParams({ download: 'all', format: 'xlsx', ids: assessmentId })
+    const xlsxResponse = await fetch(`${BASE}/api/assessments/source?${xlsxQuery}`, { headers: { Cookie: cookies.admin } })
+    assert.equal(xlsxResponse.status, 200)
+    assert.equal(Number(xlsxResponse.headers.get('x-record-count')), 1)
+    const workbook = XLSX.read(Buffer.from(await xlsxResponse.arrayBuffer()), { cellDates: true, cellNF: true })
+    const exportedRows = XLSX.utils.sheet_to_json(workbook.Sheets.Budget, { header: 1, defval: '' })
+    assert.deepEqual(exportedRows[0].slice(0, expectedHeaders.length), expectedHeaders)
+    assert.equal(exportedRows[0].some((header) => /^Cost - Q[1-4]$/.test(header)), false)
+    assert.ok(exportedRows[0].some((header) => /^Q[1-4]'25 A$/.test(header)))
+    assert.equal(exportedRows.length, 2)
+
+    const pdfQuery = new URLSearchParams({ download: 'all', format: 'pdf', ids: assessmentId })
+    const pdfResponse = await fetch(`${BASE}/api/assessments/source?${pdfQuery}`, { headers: { Cookie: cookies.admin } })
+    assert.equal(pdfResponse.status, 200)
+    assert.match(pdfResponse.headers.get('content-type'), /application\/pdf/)
+    assert.equal(Number(pdfResponse.headers.get('x-record-count')), 1)
+    const pdf = Buffer.from(await pdfResponse.arrayBuffer())
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+    assert.match(pdfResponse.headers.get('content-disposition'), /Budget_Record_/)
   })
 
   test('exports only the selected records', async () => {
@@ -2003,10 +2105,12 @@ describe('Budget edit field mapping', () => {
     bau: 'No',
     vendorName: 'QA Vendor One',
     remarks: 'QA remarks one',
-    costQ1: 1000,
-    costQ2: 2000,
-    costQ3: 3000,
-    costQ4: 4000,
+    periods: [
+      { kind: 'quarter', year: 2026, quarter: 'Q1', valueType: 'actual', amount: 1000 },
+      { kind: 'quarter', year: 2026, quarter: 'Q2', valueType: 'actual', amount: 2000 },
+      { kind: 'quarter', year: 2026, quarter: 'Q3', valueType: 'actual', amount: 3000 },
+      { kind: 'quarter', year: 2026, quarter: 'Q4', valueType: 'actual', amount: 4000 },
+    ],
     totalBudgetFy: 10000,
     spendFy: 6000,
     savings: 500,
@@ -2028,9 +2132,11 @@ describe('Budget edit field mapping', () => {
     assert.equal(created.status, 201)
     id = created.data.item.id
     for (const [key, expected] of Object.entries(FULL)) {
+      if (key === 'periods') continue
       if (key === 'poDate') assert.equal(created.data.item[key], '2026-04-15')
       else assert.equal(created.data.item[key], expected, `${key} should round-trip`)
     }
+    assert.deepEqual(created.data.item.periods, FULL.periods)
     // Identity is intentional; the Budget form must never send these.
     assert.equal(created.data.item.assetId, 'QA-EDIT-ASSET')
     assert.equal(created.data.item.brand, 'KeepMe')
@@ -2044,10 +2150,12 @@ describe('Budget edit field mapping', () => {
       memo: 'QA memo two',
       remarks: 'QA remarks two',
       vendorName: 'QA Vendor Two',
-      costQ1: 11,
-      costQ2: 22,
-      costQ3: 33,
-      costQ4: 44,
+      periods: [
+        { kind: 'quarter', year: 2026, quarter: 'Q1', valueType: 'actual', amount: 11 },
+        { kind: 'quarter', year: 2026, quarter: 'Q2', valueType: 'actual', amount: 22 },
+        { kind: 'quarter', year: 2026, quarter: 'Q3', valueType: 'actual', amount: 33 },
+        { kind: 'quarter', year: 2026, quarter: 'Q4', valueType: 'actual', amount: 44 },
+      ],
       totalBudgetFy: 110,
       spendFy: 55,
       savings: 12,
@@ -2060,13 +2168,15 @@ describe('Budget edit field mapping', () => {
     const patched = await api(`/api/assessments/${id}`, { method: 'PATCH', cookie: cookies.admin, body: update })
     assert.equal(patched.status, 200)
     for (const [key, expected] of Object.entries(update)) {
+      if (key === 'periods') continue
       assert.equal(patched.data.item[key], expected, `${key} must map to itself`)
     }
+    assert.deepEqual(patched.data.item.periods, update.periods)
     // Distinct fields must never be confused with their neighbours.
     assert.notEqual(patched.data.item.projectId, patched.data.item.projectName)
     assert.notEqual(patched.data.item.memo, patched.data.item.remarks)
     assert.notEqual(patched.data.item.poDate, patched.data.item.prDate)
-    assert.notEqual(patched.data.item.costQ1, patched.data.item.totalBudgetFy)
+    assert.equal(patched.data.item.periods[0].amount, 11)
     assert.notEqual(patched.data.item.spendFy, patched.data.item.totalBudgetFy)
 
     const reread = await api(`/api/assessments/${id}`, { cookie: cookies.admin })
@@ -2080,21 +2190,26 @@ describe('Budget edit field mapping', () => {
     const cleared = await api(`/api/assessments/${id}`, {
       method: 'PATCH',
       cookie: cookies.admin,
-      body: { remarks: null, prDate: null, costQ4: null, bau: '' },
+      body: { remarks: null, prDate: null, periods: [], bau: '' },
     })
     assert.equal(cleared.status, 200)
     assert.equal(cleared.data.item.remarks, null)
     assert.equal(cleared.data.item.prDate, null)
-    assert.equal(cleared.data.item.costQ4, null)
+    assert.deepEqual(cleared.data.item.periods, [])
     assert.equal(cleared.data.item.projectId, 'PRJ-QA-2')
     assert.equal(cleared.data.item.poDate, '2026-05-05')
   })
 
-  test('Cost Q1–Q4 stay in sync with the year-wise quarter columns', async () => {
+  test('dynamic period values can be updated and cleared without legacy fields', async () => {
     const synced = await api(`/api/assessments/${id}`, {
       method: 'PATCH',
       cookie: cookies.admin,
-      body: { costQ2: 7777 },
+      body: {
+        periods: [
+          { kind: 'quarter', year: 2026, quarter: 'Q2', valueType: 'actual', amount: 7777 },
+          { kind: 'quarter', year: 2026, quarter: 'Q3', valueType: 'actual', amount: 333 },
+        ],
+      },
     })
     assert.equal(synced.status, 200)
     const q2 = synced.data.item.periods.find((period) => period.kind === 'quarter' && period.quarter === 'Q2' && period.year === 2026)
@@ -2103,11 +2218,10 @@ describe('Budget edit field mapping', () => {
     const cleared = await api(`/api/assessments/${id}`, {
       method: 'PATCH',
       cookie: cookies.admin,
-      body: { costQ3: null },
+      body: { periods: [{ kind: 'quarter', year: 2026, quarter: 'Q2', valueType: 'actual', amount: 7777 }] },
     })
     const q3 = cleared.data.item.periods.find((period) => period.kind === 'quarter' && period.quarter === 'Q3' && period.year === 2026)
     assert.equal(q3, undefined)
-    assert.equal(cleared.data.item.costQ3, null)
   })
 
   test('Excel export reflects the edited Budget values', async () => {
@@ -2126,7 +2240,7 @@ describe('Budget edit field mapping', () => {
     assert.equal(cell('Project Name'), 'QA Project Two')
     assert.equal(cell('Memo Header / Description'), 'QA memo two')
     assert.equal(cell('Vendor'), 'QA Vendor Two')
-    assert.equal(Number(String(cell('Cost Q1')).replace(/[^0-9.-]/g, '')), 11)
+    assert.equal(Number(String(cell("Q2'26 A")).replace(/[^0-9.-]/g, '')), 7777)
     assert.equal(Number(String(cell('Total Budget FY')).replace(/[^0-9.-]/g, '')), 110)
   })
 })

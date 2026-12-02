@@ -6,6 +6,31 @@ import os from 'node:os'
 import path from 'node:path'
 import * as XLSX from 'xlsx'
 import { formatBudgetValue, isMissingValue } from '../src/lib/format.js'
+import { BUDGET_SHEET_COLUMNS, resolveBudgetSourceColumn } from '../src/lib/budgetSheetColumns.js'
+import { parsePeriodHeader } from '../src/lib/periods.js'
+
+const REQUIRED_BUDGET_HEADERS = [
+  'Department',
+  'Cost Type',
+  'Project ID',
+  'Proj Name',
+  'Category',
+  'Memo/Description',
+  'BAU',
+  'Vendor Name',
+  'Remarks',
+  'Total of Q1-Q4',
+  'Total Budget FY',
+  'Spend',
+  'Savings',
+  'Difference of Total Budget vs Spend',
+  'Excess',
+  'Excess of Total Budget vs Spend',
+  'PO #',
+  'PO Date',
+  'PR #',
+  'PR Date',
+]
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const PORT = 4179
@@ -65,6 +90,12 @@ test('Budget value formatting uses a hyphen only for missing values', () => {
   assert.equal(formatBudgetValue(0, 'period', 'INR'), '₹0')
   assert.equal(formatBudgetValue('2026-03-15T00:00:00.000Z', 'sheet', 'INR'), '2026-03-15')
   assert.equal(formatBudgetValue('Active', 'sheet', 'INR'), 'Active')
+})
+
+test('Budget Sheet standard columns omit the retired fixed quarter fields', () => {
+  assert.deepEqual(BUDGET_SHEET_COLUMNS.map((column) => column.label), REQUIRED_BUDGET_HEADERS)
+  assert.equal(BUDGET_SHEET_COLUMNS.some((column) => /^Cost - Q[1-4]$/.test(column.label)), false)
+  assert.equal(parsePeriodHeader('Total of Q1-Q4'), null)
 })
 
 before(async () => {
@@ -134,29 +165,51 @@ test('Budget source table keeps supported and empty columns', async () => {
   for (const label of [
     'Department', 'Cost Type', 'Project ID', 'Project Name', 'Category',
     'Memo header/Description', 'BAU', 'Vendor Name', 'Remarks',
-    'Cost Q1', 'Cost Q2', 'Cost Q3', 'Cost Q4',
     'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
     'PO', 'PO Date', 'PR', 'PR Date', 'Asset ID', 'Serial Number',
   ]) {
     assert.ok(emptyLabels.includes(label), `Expected supported column without records: ${label}`)
   }
+  const emptyExport = await fetch(`${BASE}/api/assessments/source?download=all&format=xlsx`, {
+    headers: { Cookie: adminCookie },
+  })
+  assert.equal(emptyExport.status, 200)
+  const emptyBook = XLSX.read(Buffer.from(await emptyExport.arrayBuffer()), { type: 'buffer' })
+  const emptyRows = XLSX.utils.sheet_to_json(emptyBook.Sheets[emptyBook.SheetNames[0]], { header: 1 })
+  assert.deepEqual(emptyRows, [REQUIRED_BUDGET_HEADERS])
 
-  const headers = [
-    'Department', 'Cost Type', 'Project ID', 'Project Name', 'Category',
-    'Memo / Description', 'BAU', 'Vendor Name', 'Remarks',
-    'Cost Q1', 'Cost Q2', 'Cost Q3', 'Cost Q4',
-    'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
-    'PO', 'PO Date', 'PR', 'PR Date', 'Budget Notes', 'Unused Budget Column',
-  ]
+  const dynamicHeaders = ['Q1 26 A', 'Q2 26 A', 'Q3 26 A', 'Q4 26 A']
+  const headers = [...REQUIRED_BUDGET_HEADERS, ...dynamicHeaders, 'Budget Notes', 'Unused Budget Column']
   const buffer = workbook([
     headers,
     ...[
-      { Department: 'Finance', 'Cost Type': 'CAPEX', 'Project ID': 'QA-COLSET-1', 'Project Name': 'Budget one', 'PO Date': '2026-03-15' },
-      { 'Cost Type': 'OPEX', 'Project ID': 'QA-COLSET-2', 'Project Name': 'Budget two', 'PO Date': '2026-03-16', 'Budget Notes': 'Tail-only value' },
+      {
+        Department: 'Finance',
+        'Cost Type': 'CAPEX',
+        'Project ID': 'QA-COLSET-1',
+        'Proj Name': 'Budget one',
+        'Memo/Description': 'Quarterly budget',
+        'Q1 26 A': 123.45,
+        'Q2 26 A': 10,
+        'Q3 26 A': 20,
+        'Q4 26 A': 30,
+        'Total of Q1-Q4': 183.45,
+        'Total Budget FY': 0,
+        Spend: 25,
+        Savings: 5,
+        'Difference of Total Budget vs Spend': 75,
+        Excess: 15,
+        'Excess of Total Budget vs Spend': 40,
+        'PO #': 'PO-1',
+        'PO Date': '2026-03-15',
+        'PR #': 'PR-1',
+        'PR Date': '2026-04-15',
+      },
+      { 'Cost Type': 'OPEX', 'Project ID': 'QA-COLSET-2', 'Proj Name': 'Budget two', 'PO Date': '2026-03-16', 'Budget Notes': 'Tail-only value' },
     ].map((row) => headers.map((header) => row[header] ?? '')),
   ])
   const imported = await upload(buffer, 'qa-budget-columns.xlsx')
-  assert.equal(imported.response.status, 201)
+  assert.equal(imported.response.status, 201, JSON.stringify(imported.data))
   assert.equal(imported.data.summary.imported, 2)
 
   const listed = await request('/api/assessments/source?search=QA-COLSET&page=1&pageSize=5', { cookie: adminCookie })
@@ -164,6 +217,12 @@ test('Budget source table keeps supported and empty columns', async () => {
   assert.equal(listed.data.total, 2)
   const labels = listed.data.columns.map((column) => column.label)
   for (const label of headers) assert.ok(labels.includes(label), `Expected workbook column: ${label}`)
+  for (const budgetColumn of BUDGET_SHEET_COLUMNS) {
+    assert.ok(
+      resolveBudgetSourceColumn(listed.data.columns, budgetColumn),
+      `Expected a source mapping for ${budgetColumn.label}`,
+    )
+  }
 
   const notesColumn = listed.data.columns.find((column) => column.label === 'Budget Notes')
   const unusedColumn = listed.data.columns.find((column) => column.label === 'Unused Budget Column')
@@ -182,4 +241,105 @@ test('Budget source table keeps supported and empty columns', async () => {
   const exported = await fetch(`${BASE}/api/assessments/export?scope=all`, { headers: { Cookie: adminCookie } })
   assert.equal(exported.status, 200)
   assert.ok((await exported.arrayBuffer()).byteLength > 0)
+
+  for (const format of ['xlsx', 'ods']) {
+    const response = await fetch(
+      `${BASE}/api/assessments/source?download=all&format=${format}&search=QA-COLSET`,
+      { headers: { Cookie: adminCookie } },
+    )
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type'), format === 'ods' ? /opendocument\.spreadsheet/ : /spreadsheetml/)
+    assert.match(response.headers.get('content-disposition'), new RegExp(`Application_Budget_Data_.*\\.${format}`))
+    assert.equal(response.headers.get('x-record-count'), '2')
+
+    const book = XLSX.read(Buffer.from(await response.arrayBuffer()), { type: 'buffer' })
+    const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, raw: true })
+    const exportHeaders = rows[0]
+    const first = rows.find((row) => row[exportHeaders.indexOf('Project ID')] === 'QA-COLSET-1')
+    assert.deepEqual(exportHeaders.slice(0, REQUIRED_BUDGET_HEADERS.length), REQUIRED_BUDGET_HEADERS)
+    for (const header of dynamicHeaders) assert.ok(exportHeaders.includes(header.replace(' 26', "'26")))
+    assert.equal(first[exportHeaders.indexOf("Q1'26 A")], 123.45)
+    assert.equal(first[exportHeaders.indexOf("Q2'26 A")], 10)
+    assert.equal(first[exportHeaders.indexOf('Total of Q1-Q4')], 183.45)
+    assert.equal(first[exportHeaders.indexOf('Total Budget FY')], 0)
+    assert.equal(first[exportHeaders.indexOf('Spend')], 25)
+    assert.equal(first[exportHeaders.indexOf('Savings')], 5)
+    assert.equal(first[exportHeaders.indexOf('Difference of Total Budget vs Spend')], 75)
+    assert.equal(first[exportHeaders.indexOf('Excess')], 15)
+    assert.equal(first[exportHeaders.indexOf('Excess of Total Budget vs Spend')], 40)
+    assert.equal(first[exportHeaders.indexOf('PO Date')], 46096)
+    assert.equal(first[exportHeaders.indexOf('PR Date')], 46127)
+  }
+
+  const selectedRecord = listed.data.items.find((item) => item.projectId === 'QA-COLSET-1')
+  for (const format of ['xlsx', 'ods']) {
+    const selectedExport = await fetch(
+      `${BASE}/api/assessments/source?download=all&format=${format}&ids=${encodeURIComponent(selectedRecord.id)}`,
+      { headers: { Cookie: adminCookie } },
+    )
+    assert.equal(selectedExport.status, 200)
+    assert.equal(selectedExport.headers.get('x-record-count'), '1')
+    assert.match(selectedExport.headers.get('content-type'), format === 'ods' ? /opendocument\.spreadsheet/ : /spreadsheetml/)
+    const selectedBook = XLSX.read(Buffer.from(await selectedExport.arrayBuffer()), { type: 'buffer' })
+    const selectedRows = XLSX.utils.sheet_to_json(selectedBook.Sheets[selectedBook.SheetNames[0]], { header: 1 })
+    assert.deepEqual(selectedRows[0].slice(0, REQUIRED_BUDGET_HEADERS.length), REQUIRED_BUDGET_HEADERS)
+    assert.equal(selectedRows.length, 2)
+    assert.equal(selectedRows[1][REQUIRED_BUDGET_HEADERS.indexOf('Project ID')], 'QA-COLSET-1')
+  }
+
+  const pdfResponse = await fetch(
+    `${BASE}/api/assessments/source?download=all&format=pdf&search=QA-COLSET`,
+    { headers: { Cookie: adminCookie } },
+  )
+  assert.equal(pdfResponse.status, 200)
+  assert.match(pdfResponse.headers.get('content-type'), /application\/pdf/)
+  assert.equal(pdfResponse.headers.get('x-record-count'), '2')
+  const pdfBuffer = Buffer.from(await pdfResponse.arrayBuffer())
+  assert.equal(pdfBuffer.subarray(0, 5).toString(), '%PDF-')
+  assert.match(pdfResponse.headers.get('content-disposition'), /Application_Budget_Data_.*\.pdf/)
+
+  const periodColumn = listed.data.columns.find((column) => column.kind === 'period' && column.label === "Q1'26 A")
+  assert.ok(periodColumn, 'dynamic quarterly columns are available to Download by Column')
+  const multiColumnQuery = new URLSearchParams({
+    download: 'column',
+    columnKeys: [`budget|department`, periodColumn.key].join(','),
+    ids: selectedRecord.id,
+  })
+  const multiColumnResponse = await fetch(`${BASE}/api/assessments/source?${multiColumnQuery}`, {
+    headers: { Cookie: adminCookie },
+  })
+  assert.equal(multiColumnResponse.status, 200)
+  assert.equal(multiColumnResponse.headers.get('x-record-count'), '1')
+  const multiColumnBook = XLSX.read(Buffer.from(await multiColumnResponse.arrayBuffer()), { type: 'buffer', cellNF: true })
+  const multiColumnSheet = multiColumnBook.Sheets.Budget
+  const multiColumnRows = XLSX.utils.sheet_to_json(multiColumnSheet, { header: 1, defval: '' })
+  assert.deepEqual(multiColumnRows, [['Department', "Q1'26 A"], ['Finance', 123.45]])
+  assert.equal(multiColumnSheet.B2.z, '"₹"#,##0.00')
+
+  const departmentExport = await fetch(
+    `${BASE}/api/assessments/source?download=column&columnKey=${encodeURIComponent('budget|department')}&search=QA-COLSET-1`,
+    { headers: { Cookie: adminCookie } },
+  )
+  assert.equal(departmentExport.status, 200)
+  const departmentBook = XLSX.read(Buffer.from(await departmentExport.arrayBuffer()), { type: 'buffer' })
+  const departmentRows = XLSX.utils.sheet_to_json(departmentBook.Sheets[departmentBook.SheetNames[0]], { header: 1 })
+  assert.deepEqual(departmentRows, [['Department'], ['Finance']])
+
+  const unavailableExport = await fetch(
+    `${BASE}/api/assessments/source?download=column&columnKey=${encodeURIComponent('budget|budgetSpendDifference')}&search=QA-COLSET-1`,
+    { headers: { Cookie: adminCookie } },
+  )
+  assert.equal(unavailableExport.status, 200)
+  const unavailableBook = XLSX.read(Buffer.from(await unavailableExport.arrayBuffer()), { type: 'buffer' })
+  const unavailableRows = XLSX.utils.sheet_to_json(unavailableBook.Sheets[unavailableBook.SheetNames[0]], { header: 1 })
+  assert.deepEqual(unavailableRows, [['Difference of Total Budget vs Spend'], [75]])
+
+  const missingValueExport = await fetch(
+    `${BASE}/api/assessments/source?download=column&columnKey=${encodeURIComponent('budget|budgetSpendDifference')}&search=QA-COLSET-2`,
+    { headers: { Cookie: adminCookie } },
+  )
+  assert.equal(missingValueExport.status, 200)
+  const missingValueBook = XLSX.read(Buffer.from(await missingValueExport.arrayBuffer()), { type: 'buffer' })
+  const missingValueRows = XLSX.utils.sheet_to_json(missingValueBook.Sheets[missingValueBook.SheetNames[0]], { header: 1, defval: '' })
+  assert.deepEqual(missingValueRows, [['Difference of Total Budget vs Spend'], ['']])
 })

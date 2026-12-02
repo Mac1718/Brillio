@@ -111,7 +111,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
     <div className="fade-in">
       <PageHeader
         title="Quarterly & Yearly Analytics"
-        description="Every figure is computed from the PO Date stored on each record. Quarter boundaries: Q1 Jan–Mar, Q2 Apr–Jun, Q3 Jul–Sep, Q4 Oct–Dec."
+        description="Assessment counts use each record's PO Date. Quarterly costs use the year and quarter in their imported column headers."
         actions={
           <button type="button" className="btn" onClick={load} disabled={loading}>
             {loading ? 'Refreshing…' : 'Refresh'}
@@ -345,7 +345,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
                   value={formatCurrency(financial.totals.budget, currency, true)}
                   tone="brand"
                   icon={Wallet}
-                  foot={`Q1–Q4 costs ${formatCurrency(financial.totals.costTotal, currency, true)}`}
+                  foot={`Actual ${formatCurrency(financial.totals.costTotal, currency, true)} · Forecast ${formatCurrency(financial.totals.forecastTotal, currency, true)}`}
                 />
                 <KpiCard
                   label="Spend FY"
@@ -372,7 +372,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
 
               <div className="mt-4 grid gap-4 xl:grid-cols-2">
                 <Card>
-                  <CardHeader title="Quarterly Cost Comparison" subtitle="Cost Q1–Q4 for the selected filters" />
+                  <CardHeader title="Quarterly Cost Comparison" subtitle={`Actual and forecast costs for ${filters.year || 'the latest available period year'}`} />
                   <div className="h-[250px] p-3">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={financial.quarters}>
@@ -380,7 +380,8 @@ export default function Analytics({ refreshKey = 0, settings }) {
                         <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
                         <YAxis tick={{ fontSize: 11, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} tickFormatter={(value) => formatCurrency(value, currency, true)} />
                         <Tooltip {...chartTooltip} formatter={(value) => formatCurrency(value, currency)} />
-                        <Bar dataKey="cost" name="Cost" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="cost" name="Actual" fill="var(--chart-1)" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="forecast" name="Forecast" fill="var(--chart-4)" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -417,7 +418,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
                             <th>Name</th>
                             <th className="text-right">Budget</th>
                             <th className="text-right">Spend</th>
-                            <th className="text-right">Cost Q1–Q4</th>
+                            <th className="text-right">Actual cost</th>
                             <th className="text-right">Savings</th>
                             <th className="text-right">Excess</th>
                           </tr>
@@ -444,9 +445,9 @@ export default function Analytics({ refreshKey = 0, settings }) {
             </>
           ) : (
             <Card className="mt-4">
-              <CardHeader title="Financial Analytics" subtitle="Cost Q1–Q4, budget and spend by department, vendor, project and category" />
+              <CardHeader title="Financial Analytics" subtitle="Year-wise quarterly costs, budget and spend by department, vendor, project and category" />
               <div className="p-4 text-[12px] muted">
-                No financial values are recorded for the selected filters yet. Add Cost Q1–Q4, Total Budget FY, Spend FY, Savings or Excess
+                No financial values are recorded for the selected filters yet. Add year-wise quarterly columns, Total Budget FY, Spend FY, Savings or Excess
                 through manual entry or an Excel import and the quarterly comparisons appear here.
               </div>
             </Card>

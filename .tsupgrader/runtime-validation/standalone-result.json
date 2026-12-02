@@ -1,0 +1,18 @@
+{
+  "planHash": "98fe0e34b6c107b5fdd3de7b7c9203dae44f19e164c9b74a38c78925f3e7c482",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-02T13:02:32.5007730Z",
+  "retryCount": 2,
+  "resetBaseline": false,
+  "complete": false,
+  "runningStep": "tests-pass",
+  "partialOutput": "\r\n\u003E brillo-it-assessment@2.0.0 test:api\r\n\u003E node --test qa/api.test.mjs\r\n\r\n\u25B6 auth\r\n  \u2714 health check reports ok and touches the database (12.3089ms)\r\n  \u2714 login rejects a missing body with 422 (28.8681ms)\r\n",
+  "cleanupCompleted": true,
+  "result": {
+    "setupSucceeded": false,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [],
+    "executions": []
+  }
+}

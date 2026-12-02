@@ -19,7 +19,7 @@ function filenameFrom(disposition, fallback) {
   return plain || fallback
 }
 
-export async function downloadBlob(path, { method = 'GET', body, fallback = 'download' } = {}) {
+export async function downloadBlob(path, { method = 'GET', body, fallback = 'download', filenameOverride } = {}) {
   const options = { method, credentials: 'include', headers: {} }
   if (body !== undefined) {
     options.headers['Content-Type'] = 'application/json'
@@ -39,7 +39,7 @@ export async function downloadBlob(path, { method = 'GET', body, fallback = 'dow
   }
 
   const blob = await response.blob()
-  const filename = filenameFrom(response.headers.get('Content-Disposition'), fallback)
+  const filename = filenameOverride || filenameFrom(response.headers.get('Content-Disposition'), fallback)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -71,15 +71,55 @@ export const downloadSelectionZip = (module, ids, fallback) =>
  * rows a browser tab happens to be holding.
  */
 export function downloadBudgetExcel(scope, { ids = [], search = '' } = {}) {
-  const params = new URLSearchParams({ scope })
-  if (scope === 'selected') params.set('ids', ids.join(','))
-  if (scope === 'filtered' && search) params.set('search', search)
-  return downloadBlob(`/assessments/export?${params.toString()}`, { fallback: 'Budget.xlsx' })
+  const params = new URLSearchParams({ download: 'all', format: 'xlsx' })
+  if (scope === 'selected') {
+    if (!ids.length) throw new Error('Select at least one Budget record to export')
+    params.set('ids', ids.join(','))
+  }
+  if (scope === 'filtered') {
+    if (!search) throw new Error('Enter a search to export filtered Budget records')
+    params.set('search', search)
+  }
+  return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: 'Application_Budget_Data.xlsx' })
+}
+
+export function downloadBudgetSource(format, { search = '' } = {}) {
+  const params = new URLSearchParams({ download: 'all', format })
+  if (search) params.set('search', search)
+  return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: `Application_Budget_Data.${format}` })
+}
+
+export function downloadBudgetRecord(recordId, format, projectId) {
+  const params = new URLSearchParams({ download: 'all', format, ids: recordId })
+  const identifier = String(projectId || recordId).trim().replace(/[^a-z0-9_-]+/gi, '_') || 'Record'
+  const filename = `Budget_Record_${identifier}.${format}`
+  return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: filename, filenameOverride: filename })
+}
+
+export function downloadSoftwareRecords(format, filters = {}, columnKeys = null) {
+  const params = new URLSearchParams({ format })
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value) params.set(key, value)
+  })
+  if (columnKeys?.length) params.set('columnKeys', columnKeys.join(','))
+  return downloadBlob(`/software/export?${params.toString()}`, { fallback: `SAM_Software_Records.${format}` })
+}
+
+export function downloadSoftwareColumns(columnKeys, format = 'xlsx', filters = {}) {
+  const keys = [...new Set(columnKeys.filter((key) => typeof key === 'string' && key))]
+  if (!keys.length) throw new Error('Select at least one SAM column to download')
+  return downloadSoftwareRecords(format, filters, keys)
 }
 
 export function downloadBudgetColumn(columnKey, { ids = [], search = '' } = {}) {
-  const params = new URLSearchParams({ download: 'column', columnKey })
+  return downloadBudgetColumns([columnKey], { ids, search })
+}
+
+export function downloadBudgetColumns(columnKeys, { ids = [], search = '' } = {}) {
+  const keys = [...new Set(columnKeys.filter((key) => typeof key === 'string' && key))]
+  if (!keys.length) throw new Error('Select at least one Budget column to download')
+  const params = new URLSearchParams({ download: 'column', columnKeys: keys.join(',') })
   if (ids.length) params.set('ids', ids.join(','))
   if (search) params.set('search', search)
-  return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: 'Budget-column.xlsx' })
+  return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: 'Budget-selected-columns.xlsx' })
 }

@@ -1,39 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Columns3, Download, FileSpreadsheet, Pencil, Table2, UploadCloud, X } from 'lucide-react'
+import { Columns3, Download, FileSpreadsheet, FileText, Table2, UploadCloud, X } from 'lucide-react'
 import InventoryTable from '../components/InventoryTable'
 import SourceRecordsTable from '../components/SourceRecordsTable'
 import AssessmentEditor from '../components/AssessmentEditor'
+import DownloadDataDialog from '../components/DownloadDataDialog'
+import DownloadColumnsDialog from '../components/DownloadColumnsDialog'
 import { CustomColumnDialog, ManageColumnsDialog } from '../components/CustomColumnDialogs'
 import { PageHeader } from '../components/ui'
-import { downloadBudgetColumn, downloadBudgetExcel } from '../lib/downloads'
+import { downloadBudgetColumns, downloadBudgetExcel, downloadBudgetRecord, downloadBudgetSource } from '../lib/downloads'
 import { api } from '../lib/api'
 import { formatCurrency, formatDate } from '../lib/format'
 
 /**
  * Budget (formerly Asset Inventory).
  *
- * The register view reads the database through /api/assessments/source, so it
- * shows every stored column, the custom columns and the year-wise periods.
- * Records can be selected individually or by page and exported to Excel in
- * three scopes: the selection, the current search result, or the whole module.
+ * The register view maps stored source values to the fixed Budget Sheet
+ * columns. Records can be selected for bulk export or downloaded individually.
  */
 export default function InventoryPage({ assets, dataset, settings, onSelect, notify, refreshKey = 0, onChanged }) {
   const [view, setView] = useState('records')
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [columns, setColumns] = useState([])
   const [sourceColumns, setSourceColumns] = useState([])
-  const [selectedColumnKey, setSelectedColumnKey] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [editingId, setEditingId] = useState(null)
   const [columnModal, setColumnModal] = useState(false)
   const [manageModal, setManageModal] = useState(false)
+  const [downloadOpen, setDownloadOpen] = useState(false)
+  const [columnDownloadOpen, setColumnDownloadOpen] = useState(false)
+  const [recordDownload, setRecordDownload] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState('')
-
-  useEffect(() => {
-    if (sourceColumns.some((column) => column.key === selectedColumnKey)) return
-    setSelectedColumnKey(sourceColumns.find((column) => column.label === 'Department')?.key || sourceColumns[0]?.key || '')
-  }, [sourceColumns, selectedColumnKey])
 
   const totalValue = assets.reduce((sum, asset) => sum + (Number.isFinite(asset.price) ? asset.price : 0), 0)
   const assetById = useMemo(() => new Map(assets.filter((asset) => asset.id).map((asset) => [asset.id, asset])), [assets])
@@ -96,26 +93,27 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
     }
   }
 
-  const exportColumn = async () => {
-    if (busy || !selectedColumnKey) return
-    const selectedColumn = sourceColumns.find((column) => column.key === selectedColumnKey)
-    if (!selectedColumn) return
+  const exportColumns = async (columnKeys) => {
+    if (busy || !columnKeys.length) return
     setBusy('column')
     try {
-      const result = await downloadBudgetColumn(selectedColumnKey, { ids: [...selectedIds], search: searchTerm })
-      notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported for ${selectedColumn.label} to ${result.filename}`)
-    } catch (err) {
-      notify?.(err.message)
+      const result = await downloadBudgetColumns(columnKeys, { ids: [...selectedIds], search: searchTerm })
+      notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported for ${columnKeys.length} column${columnKeys.length === 1 ? '' : 's'} to ${result.filename}`)
     } finally {
       setBusy('')
     }
+  }
+
+  const downloadData = async (format) => {
+    const result = await downloadBudgetSource(format, { search: searchTerm })
+    notify?.(`${result.count || 0} Budget record${result.count === 1 ? '' : 's'} downloaded as ${result.filename}`)
   }
 
   return (
     <div className="fade-in">
       <PageHeader
         title="Budget"
-        description={`Budget register for “${dataset.fileName}” · ${dataset.sheetName}. Imported columns stay in their original order, with missing supported fields, custom columns and FY forecast values appended. Year-specific quarter amounts retain their year for analytics. Missing values display as “-”.`}
+        description={`Budget register for “${dataset.fileName}” · ${dataset.sheetName}. Standard fields are followed by dynamically detected year-wise quarter columns. Missing values display as “-”.`}
         actions={
           <>
             <div className="inline-flex overflow-hidden rounded-[8px] border" style={{ borderColor: 'var(--border)' }} role="tablist" aria-label="Budget view">
@@ -147,6 +145,9 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
             <button type="button" className="btn" onClick={() => exportExcel('all')} disabled={Boolean(busy)}>
               <Download size={14} /> Export all
             </button>
+            <button type="button" className="btn" onClick={() => setDownloadOpen(true)} disabled={Boolean(busy)}>
+              <Download size={14} /> Download
+            </button>
             <button
               type="button"
               className="btn"
@@ -156,21 +157,8 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
             >
               <FileSpreadsheet size={14} /> Export filtered
             </button>
-            <label className="flex items-center gap-2 text-[12px] faint">
-              <span>Download column</span>
-              <select
-                className="select w-auto max-w-[190px]"
-                value={selectedColumnKey}
-                onChange={(event) => setSelectedColumnKey(event.target.value)}
-                aria-label="Select Budget column to download"
-              >
-                {sourceColumns.map((column) => (
-                  <option key={column.key} value={column.key}>{column.label}</option>
-                ))}
-              </select>
-            </label>
-            <button type="button" className="btn" onClick={exportColumn} disabled={Boolean(busy) || !selectedColumnKey}>
-              <Download size={14} /> {busy === 'column' ? 'Downloading…' : `Download ${sourceColumns.find((column) => column.key === selectedColumnKey)?.label || 'column'}`}
+            <button type="button" className="btn" onClick={() => setColumnDownloadOpen(true)} disabled={Boolean(busy) || !sourceColumns.length}>
+              <Columns3 size={14} /> Download by column
             </button>
           </>
         }
@@ -216,6 +204,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           onSearchTerm={setSearchTerm}
           onColumnsChange={setSourceColumns}
           onEdit={setEditingId}
+          onDownloadRecord={setRecordDownload}
           reloadKey={reloadKey}
           onSelect={(id) => {
             const asset = assetById.get(id)
@@ -265,6 +254,33 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           onChanged={afterChange}
         />
       ) : null}
+      <DownloadDataDialog
+        open={downloadOpen}
+        onClose={() => setDownloadOpen(false)}
+        onDownload={downloadData}
+        title="Download Budget Data"
+        formats={[
+          { value: 'xlsx', label: 'Excel', extension: '.xlsx', Icon: FileSpreadsheet },
+          { value: 'pdf', label: 'PDF', extension: '.pdf', Icon: FileText },
+        ]}
+      />
+      <DownloadColumnsDialog
+        open={columnDownloadOpen}
+        columns={sourceColumns}
+        onClose={() => setColumnDownloadOpen(false)}
+        onDownload={exportColumns}
+      />
+      <DownloadDataDialog
+        open={Boolean(recordDownload)}
+        onClose={() => setRecordDownload(null)}
+        onDownload={(format) => downloadBudgetRecord(recordDownload.id, format, recordDownload.projectId)}
+        title="Download Budget Record"
+        description="Choose your preferred download format."
+        formats={[
+          { value: 'xlsx', label: 'Excel', extension: '.xlsx', Icon: FileSpreadsheet },
+          { value: 'pdf', label: 'PDF', extension: '.pdf', Icon: FileText },
+        ]}
+      />
     </div>
   )
 }
