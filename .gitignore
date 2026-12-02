@@ -10,3 +10,8 @@ threads
 data
 *.log
 screenshot-*.png
+
+backups
+
+# Template (placeholders only) must be committed even though real .env files are not
+!.env.example

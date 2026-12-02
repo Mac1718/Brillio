@@ -17,9 +17,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-# The server reuses the shared field definitions and header-detection logic.
-COPY src/lib/fields.js ./src/lib/fields.js
-COPY src/lib/excel.js ./src/lib/excel.js
+# The server reuses the shared field definitions, workbook headers, budget sheet
+# columns and period parsing from src/lib, so the whole directory ships.
+COPY src/lib ./src/lib
 COPY server ./server
 COPY --from=build /app/dist ./dist
 

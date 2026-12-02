@@ -29,16 +29,44 @@ const clean = (value) => {
   return value
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 export async function initDb() {
   if (getDialect() === 'postgres') {
     const pg = (await import('pg')).default
-    pool = new pg.Pool({
-      connectionString: config.databaseUrl,
-      ssl: config.dbSsl ? { rejectUnauthorized: false } : undefined,
-      max: Number(process.env.DB_POOL_MAX || 10),
-    })
-    await pool.query('SELECT 1')
-    return
+
+    // Azure Database for PostgreSQL can still be starting, or a managed
+    // identity/firewall change can briefly interrupt connections. Retry with
+    // backoff before giving up, so a deploy is not marked failed by a race.
+    let attempt = 0
+    for (;;) {
+      attempt += 1
+      try {
+        pool = new pg.Pool({
+          connectionString: config.databaseUrl,
+          ssl: config.dbSsl ? { rejectUnauthorized: false } : undefined,
+          max: config.dbPoolMax,
+          idleTimeoutMillis: 30_000,
+          connectionTimeoutMillis: 10_000,
+        })
+        // An idle client dropped by the server must never crash the process.
+        pool.on('error', (error) => console.error('[brillo] postgres pool error:', error.message))
+        await pool.query('SELECT 1')
+        return
+      } catch (error) {
+        await pool?.end().catch(() => {})
+        pool = null
+        if (attempt >= config.dbConnectRetries) {
+          console.error(`[brillo] database unreachable after ${attempt} attempts: ${error.message}`)
+          throw error
+        }
+        const wait = Math.min(5000, 500 * attempt)
+        console.warn(
+          `[brillo] database not ready (attempt ${attempt}/${config.dbConnectRetries}): ${error.message}. Retrying in ${wait}ms`,
+        )
+        await sleep(wait)
+      }
+    }
   }
 
   const { DatabaseSync } = await import('node:sqlite')

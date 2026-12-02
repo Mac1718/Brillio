@@ -28,6 +28,7 @@ import Departments from './pages/Departments'
 import CostType from './pages/CostType'
 import ExcelCenter from './pages/ExcelCenter'
 import AuditLogs from './pages/AuditLogs'
+import Uploads from './pages/Uploads'
 
 const TITLES = {
   overview: 'Overview',
@@ -35,6 +36,7 @@ const TITLES = {
   opex: 'OPEX Management',
   excel: 'Excel Center',
   audit: 'Audit Logs',
+  uploads: 'Uploaded Files',
   assessments: 'Assessment Records',
   analytics: 'Quarterly & Yearly Analytics',
   inventory: 'Budget',
@@ -45,7 +47,7 @@ const TITLES = {
   reports: 'Reports',
   vendors: 'Vendors',
   sam: 'SAM – Software Asset Management',
-  users: 'Create Users',
+  users: 'Users',
   recycle: 'Recycle Bin',
   settings: 'Settings',
 }
@@ -114,16 +116,15 @@ export default function App() {
     const match = window.location.pathname.match(/^\/(\w+)(?:\/|$)/)
     if (match) {
       const target = match[1]
-      console.log('[App] URL sync:', window.location.pathname, '->', target)
       if (target === 'upload') setPage('excel')
       else if (target === 'records') setPage('assessments')
-      else if (['overview', 'capex', 'opex', 'excel', 'audit', 'assessments', 'analytics', 'vendors', 'sam', 'users', 'recycle', 'settings', 'inventory', 'hardware', 'warranty', 'departments', 'costs', 'reports'].includes(target)) setPage(target)
+      else if (['overview', 'capex', 'opex', 'excel', 'audit', 'uploads', 'assessments', 'analytics', 'vendors', 'sam', 'users', 'recycle', 'settings', 'inventory', 'hardware', 'warranty', 'departments', 'costs', 'reports'].includes(target)) setPage(target)
     }
   }, [])
 
   // Leaving an admin-only page (for example after a role change) clears it.
   useEffect(() => {
-    if (!isAdmin && ['users', 'recycle', 'audit'].includes(page)) setPage('overview')
+    if (!isAdmin && ['users', 'recycle', 'audit', 'uploads'].includes(page)) setPage('overview')
   }, [isAdmin, page])
 
   const assets = useMemo(() => records.map((record, index) => recordToAsset(record, index)), [records])
@@ -159,7 +160,7 @@ export default function App() {
           </span>
           o
         </span>
-        <p>Loading your workspace…</p>
+        <p>Loading…</p>
       </div>
     )
   }
@@ -200,6 +201,7 @@ export default function App() {
       return <ExcelCenter notify={notify} settings={settings} onChanged={refresh} navigate={navigate} />
     }
     if (page === 'audit' && isAdmin) return <AuditLogs />
+    if (page === 'uploads' && isAdmin) return <Uploads />
     if (page === 'assessments') return <Assessments notify={notify} settings={settings} refreshKey={refreshToken} onChanged={refresh} navigate={navigate} />
     if (page === 'analytics') return <Analytics refreshKey={refreshToken} settings={settings} />
     if (page === 'vendors') return <Vendors notify={notify} />

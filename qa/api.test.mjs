@@ -800,9 +800,32 @@ describe('assessments', () => {
     assert.equal(history.data.items[0].fileName, 'qa-assets.xlsx')
     assert.equal(history.data.items[0].importedCount, 4)
 
+    // The workbook itself is registered and can be downloaded again through the
+    // authenticated files API, with its original name and exact byte length.
+    const files = await api('/api/files?module=assessments&kind=import', { cookie: cookies.admin })
+    assert.equal(files.status, 200)
+    const source = files.data.items.find((item) => item.originalName === 'qa-assets.xlsx')
+    assert.ok(source, 'the uploaded workbook should be registered as a stored file')
+    assert.equal(source.sizeBytes, buffer.length)
+    const download = await fetch(`${BASE}/api/files/${source.id}`, { headers: { Cookie: cookies.admin } })
+    assert.equal(download.status, 200)
+    assert.equal(download.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    assert.match(download.headers.get('content-disposition') || '', /qa-assets\.xlsx/)
+    assert.equal(Buffer.from(await download.arrayBuffer()).length, buffer.length)
+
+    const anonymous = await fetch(`${BASE}/api/files/${source.id}`)
+    assert.equal(anonymous.status, 401)
+
     // Uploading the same file again imports nothing new.
     const again = await upload('/api/assessments/import/commit', buffer, 'qa-assets.xlsx', cookies.admin)
     assert.equal(again.status, 422)
+
+    // A rejected import must not leave a second copy of the workbook behind.
+    const afterReject = await api('/api/files?module=assessments&kind=import', { cookie: cookies.admin })
+    assert.equal(
+      afterReject.data.items.filter((item) => item.originalName === 'qa-assets.xlsx').length,
+      1,
+    )
 
     const vendors = await api('/api/vendors?search=QA Import Vendor', { cookie: cookies.admin })
     assert.equal(vendors.data.items.length, 1)
@@ -1032,6 +1055,15 @@ describe('software (SAM)', () => {
     assert.equal(commit.status, 200)
     assert.equal(commit.data.summary.imported, 2)
 
+    // SAM workbooks are retained too, so an import can always be traced back.
+    const samFiles = await api('/api/files?module=software&kind=sam-import', { cookie: cookies.admin })
+    assert.equal(samFiles.status, 200)
+    const samSource = samFiles.data.items.find((item) => item.originalName === 'qa-sam.xlsx')
+    assert.ok(samSource, 'the SAM workbook should be registered as a stored file')
+    const samDownload = await fetch(`${BASE}/api/files/${samSource.id}`, { headers: { Cookie: cookies.admin } })
+    assert.equal(samDownload.status, 200)
+    assert.equal(Buffer.from(await samDownload.arrayBuffer()).length, buffer.length)
+
     const listing = await api('/api/software', { cookie: cookies.admin })
     assert.equal(listing.data.summary.total, 3)
     assert.equal(listing.data.summary.expired, 1)
@@ -1211,6 +1243,48 @@ describe('software (SAM)', () => {
       assert.ok(exportHeaders.includes('Cost Center'))
       assert.equal(exported[exportHeaders.indexOf('Cost Center')], 'CC-100')
     }
+
+    // A record selection exports only the ticked records, never the full set.
+    for (const format of ['xlsx', 'pdf']) {
+      const params = new URLSearchParams({ format, ids: costed.id })
+      const response = await fetch(`${BASE}/api/software/export?${params}`, {
+        headers: { Cookie: cookies.admin },
+      })
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('x-record-count'), '1')
+      const payload = Buffer.from(await response.arrayBuffer())
+      if (format === 'xlsx') {
+        const book = XLSX.read(payload, { type: 'buffer' })
+        const rows = XLSX.utils.sheet_to_json(book.Sheets['Software Records'], { header: 1, defval: '' })
+        assert.equal(rows.length, 2)
+        assert.equal(rows[1][0], 'Costed App')
+      } else {
+        assert.equal(payload.subarray(0, 5).toString(), '%PDF-')
+      }
+    }
+
+    const bothParams = new URLSearchParams({ format: 'xlsx', ids: `${costed.id},${blankCost.id}` })
+    const bothResponse = await fetch(`${BASE}/api/software/export?${bothParams}`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(bothResponse.status, 200)
+    assert.equal(bothResponse.headers.get('x-record-count'), '2')
+
+    const emptySelection = await fetch(`${BASE}/api/software/export?format=xlsx&ids=`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(emptySelection.status, 422)
+
+    const missingSelection = await fetch(`${BASE}/api/software/export?format=xlsx&ids=no-such-software`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(missingSelection.status, 404)
+
+    // A partly stale selection fails instead of quietly exporting fewer rows.
+    const partialSelection = await fetch(`${BASE}/api/software/export?format=xlsx&ids=${costed.id},no-such-software`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(partialSelection.status, 404)
 
     const singleColumnParams = new URLSearchParams({
       format: 'xlsx',

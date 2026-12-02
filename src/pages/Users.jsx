@@ -291,8 +291,8 @@ export default function Users({ notify }) {
   return (
     <div className="fade-in">
       <PageHeader
-        title="Create Users"
-        description="Create accounts, assign roles, reset passwords and control access. These actions are administrator-only and enforced by the API."
+        title="Users"
+        description="Create accounts, assign roles, reset passwords and control access."
       />
 
       <CreateUserForm notify={notify} onCreated={load} />

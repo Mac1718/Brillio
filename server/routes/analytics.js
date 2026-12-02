@@ -256,6 +256,8 @@ router.get('/', async (req, res, next) => {
     const yearRows = rows.filter((row) => matches(row) && row.year != null).map((row) => Number(row.year))
     const firstYear = yearRows.length ? Math.min(...yearRows) : null
     const lastYear = yearRows.length ? Math.max(...yearRows) : null
+    // distinctYears is a working Set, not part of the response: only its size is.
+    const { distinctYears, ...totalFields } = totals
 
     res.json({
       filters: { year, quarter, status, vendorId, city, department, projectId, category, costType },
@@ -265,10 +267,10 @@ router.get('/', async (req, res, next) => {
       unclassifiedCount,
       availableYears,
       totals: {
-        ...totals,
+        ...totalFields,
         vendors: totals.vendors.size,
         cities: totals.cities.size,
-        yearCount: totals.distinctYears.size,
+        yearCount: distinctYears.size,
         span: firstYear && lastYear ? { from: firstYear, to: lastYear } : null,
         value: Math.round(totals.value),
       },

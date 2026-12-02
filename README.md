@@ -120,16 +120,29 @@ GET    /api/software               POST   /api/software         PATCH /api/softw
 POST   /api/software/import/preview       POST /api/software/import/commit       GET /api/software/template
 GET    /api/analytics              GET    /api/dataset
 POST   /api/admin/clear-data       (Admin only, body { confirm: "CLEAR" })
-GET    /api/health
+GET    /api/files                  (registered uploads; admin and manager)
+GET    /api/files/:id              (download a stored workbook)
+DELETE /api/files/:id              (Admin only)
+GET    /api/health                 (liveness: database)
+GET    /api/health/ready           (readiness: database + file storage)
 ```
 
-`import/preview` parses and validates the workbook and returns per-row status without writing anything. `import/commit` re-validates server-side, writes valid non-duplicate rows inside a transaction, records the import and stores the file. Importing never deletes existing records; `POST /api/admin/clear-data` is the separate, explicitly confirmed way for an Admin to remove all business records while keeping accounts, roles and schema.
+`import/preview` parses and validates the workbook and returns per-row status without writing anything. `import/commit` re-validates server-side, writes valid non-duplicate rows inside a transaction, stores the workbook and registers it in the `stored_files` table. Importing never deletes existing records; `POST /api/admin/clear-data` is the separate, explicitly confirmed way for an Admin to remove all business records while keeping accounts, roles and schema.
+
+## File storage
+
+Uploaded workbooks are kept through a storage abstraction, never in the database:
+
+- `STORAGE_DRIVER=local` (default) writes under `UPLOAD_DIR` — development and single-host installs.
+- `STORAGE_DRIVER=azure` writes to Azure Blob Storage using `AZURE_STORAGE_ACCOUNT` with the App Service managed identity, or `AZURE_STORAGE_CONNECTION_STRING`.
+
+The driver is chosen automatically as soon as Azure storage configuration is present. Objects are named `module/record/uuid-original-name`, so uploads never collide, and metadata (module, record, original name, size, content type, checksum, provider) lives in `stored_files`. Downloads go through `GET /api/files/:id` and are limited to authenticated admins and managers.
 
 ## Configuration
 
-See `.env.example`. Everything is environment-driven: `PORT`, `JWT_SECRET`, `DATABASE_URL`, `DATABASE_SSL`, `DATA_DIR`, `UPLOAD_DIR`, `MAX_UPLOAD_MB`, `CORS_ORIGIN`, `COOKIE_SECURE`, `BOOTSTRAP_ADMIN_*`.
+See `.env.example`. Everything is environment-driven: `PORT`, `NODE_ENV`, `JWT_SECRET`, `JWT_TTL`, `DATABASE_URL`, `DATABASE_SSL`, `DB_POOL_MAX`, `DB_CONNECT_RETRIES`, `STORAGE_DRIVER`, `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_CONTAINER`, `AZURE_STORAGE_CONNECTION_STRING`, `DATA_DIR`, `UPLOAD_DIR`, `MAX_UPLOAD_MB`, `CORS_ORIGIN`, `COOKIE_SECURE`, `APPLICATIONINSIGHTS_CONNECTION_STRING`, `BOOTSTRAP_ADMIN_*`.
 
-`JWT_SECRET` is mandatory in production — the server refuses to start with the development default.
+`JWT_SECRET` is mandatory in production — the server refuses to start with the development default. Secrets belong in Azure Key Vault, referenced from App Service settings.
 
 ## Docker
 
@@ -139,16 +152,40 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The compose file runs PostgreSQL 16 with a named volume and the app container with a volume for uploaded files, so records and files survive restarts and redeploys. Migrations run at startup.
+The compose file runs PostgreSQL 16 with a named volume and the app container with a volume for uploaded files, so records and files survive restarts and redeploys. Migrations run at startup and never drop data.
 
 For a single-container SQLite deployment, omit `DATABASE_URL` and mount `DATA_DIR` on persistent storage.
 
 ## Cloud notes
 
-- **Azure**: App Service (Linux container) or Container Apps + Azure Database for PostgreSQL + Azure Files mounted at `/app/data/uploads`. Set `COOKIE_SECURE=true` behind HTTPS and `DATABASE_SSL=true` for managed Postgres.
-- **AWS**: ECS Fargate + RDS PostgreSQL + EFS, or App Runner. Same environment variables.
-- **GCP**: Cloud Run + Cloud SQL PostgreSQL + a GCS/Filestore mount.
-- Horizontal scaling: set `DATABASE_URL` to PostgreSQL and mount a shared upload volume; the app holds no in-memory state.
+**Azure is the supported production target:** App Service (Linux, Node.js 22) + Azure Database for PostgreSQL + Azure Blob Storage + Key Vault + Application Insights. The complete guide — resource creation, managed identity, Key Vault references, migrations, deployment, custom domains, backups and troubleshooting — is in [`docs/AZURE_DEPLOYMENT.md`](docs/AZURE_DEPLOYMENT.md).
+
+- Set `DATABASE_URL` to PostgreSQL, `DATABASE_SSL=true`, `COOKIE_SECURE=true` and `AZURE_STORAGE_ACCOUNT`.
+- Never deploy production on SQLite: the SQLite driver uses WAL mode, which SQLite documents as unsupported on network filesystems such as Azure Files.
+- The deploy workflow is `.github/workflows/azure-app-service.yml`.
+- Horizontal scaling: PostgreSQL plus Blob Storage means every instance shares the same data and files; the app holds no in-memory state apart from login rate-limit counters.
+
+### Azure acceptance checklist
+
+Verified locally against PostgreSQL 16 and the storage abstraction (including Blob Storage via Azurite):
+
+- [x] PostgreSQL migrations 001–017 apply cleanly; startup never resets data
+- [x] Bootstrap admin, login, session and role checks
+- [x] Asset import: records in PostgreSQL and the workbook in storage
+- [x] SAM import: records and workbook retained
+- [x] File metadata list, byte-exact download, deletion (API and blob)
+- [x] PDF and Excel exports, vendor management, recycle bin delete/restore
+- [x] Restart with the same database and storage: records, files and sessions survive
+- [x] `clear-data` removes records and their stored files, keeps accounts
+- [x] Health and readiness endpoints
+- [x] Production build
+
+Pending, because no Azure subscription is available here:
+
+- [ ] Live Blob Storage, managed identity, Key Vault references
+- [ ] Application Insights ingestion
+- [ ] Custom domain, HTTPS-only, staging-slot swap
+- [ ] GitHub Actions deployment to a real App Service
 
 ## Project layout
 

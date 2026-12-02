@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, Boxes, CalendarClock, Columns3, Download, FileSpreadsheet, FileText, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
 import BulkBar from '../components/BulkBar'
 import { downloadRecordPdf, downloadRecordExcel, downloadSoftwareRecords, downloadSoftwareColumns } from '../lib/downloads'
-import DownloadDataDialog from '../components/DownloadDataDialog'
+import DownloadRecordsDialog from '../components/DownloadRecordsDialog'
 import DownloadColumnsDialog from '../components/DownloadColumnsDialog'
 import FormatPopover from '../components/FormatPopover'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
@@ -460,9 +460,10 @@ export default function Sam({ notify, refreshKey = 0 }) {
     }
   }
 
-  const downloadData = async (format) => {
-    const result = await downloadSoftwareRecords(format, filters)
-    notify?.(`${result.count || 0} software record${result.count === 1 ? '' : 's'} downloaded as ${result.filename}`)
+  const downloadData = async (format, ids) => {
+    const result = await downloadSoftwareRecords(format, {}, null, ids)
+    const count = result.count ?? ids.length
+    notify?.(`${count} software record${count === 1 ? '' : 's'} downloaded as ${result.filename}`)
   }
 
   const removeSelected = async () => {
@@ -537,7 +538,7 @@ export default function Sam({ notify, refreshKey = 0 }) {
               <button type="button" className="btn" onClick={() => setColumnForm(true)}>
                 <Columns3 size={15} /> Columns
               </button>
-              <button type="button" className="btn" onClick={() => { console.log('[SAM] open import'); setUploading(true) }}>
+              <button type="button" className="btn" onClick={() => setUploading(true)}>
                 <UploadCloud size={15} /> Upload Excel
               </button>
               <button type="button" className="btn btn-primary" onClick={() => setEditing({ ...EMPTY })}>
@@ -801,11 +802,14 @@ export default function Sam({ notify, refreshKey = 0 }) {
           }}
         />
       ) : null}
-      <DownloadDataDialog
+      <DownloadRecordsDialog
         open={downloadOpen}
         onClose={() => setDownloadOpen(false)}
         onDownload={downloadData}
+        records={items}
         formats={SAM_DOWNLOAD_FORMATS}
+        title="Download SAM Records"
+        description="Select the software records and file format to download."
         viewportSafe
       />
       <DownloadColumnsDialog

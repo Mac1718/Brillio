@@ -24,7 +24,27 @@ import excelRoutes from './routes/excel.js'
 import financialRoutes from './routes/financial.js'
 import customFieldRoutes from './routes/customFields.js'
 import auditRoutes from './routes/audit.js'
+import filesRoutes from './routes/files.js'
 import { cleanupExpired } from './lib/recycleBin.js'
+import { checkStorage } from './lib/storage.js'
+
+// Application Insights is optional and never blocks startup: it turns on when a
+// connection string is present and a monitoring failure only logs a warning.
+if (config.appInsightsConnectionString) {
+  try {
+    const { useAzureMonitor } = await import('applicationinsights')
+    // The OpenTelemetry HTTP instrumentation is switched off: request logging is
+    // already done here as structured JSON, and disabling it keeps headers and
+    // cookies out of telemetry entirely.
+    useAzureMonitor({
+      azureMonitorOptions: { connectionString: config.appInsightsConnectionString },
+      instrumentationOptions: { http: { enabled: false } },
+    })
+    console.log('[brillo] Application Insights telemetry enabled')
+  } catch (error) {
+    console.warn('[brillo] Application Insights could not start:', error.message)
+  }
+}
 
 const app = express()
 
@@ -58,13 +78,27 @@ app.use((req, res, next) => {
   res.set('X-Request-Id', requestId)
   res.on('finish', () => {
     if (config.logLevel === 'silent') return
-    const line = `${new Date().toISOString()} ${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms ${requestId}`
+    const durationMs = Date.now() - started
+    // Structured lines are what Azure App Service log streaming, Log Analytics
+    // and Application Insights read best.
+    const line = config.isProd
+      ? JSON.stringify({
+          time: new Date().toISOString(),
+          level: res.statusCode >= 500 ? 'error' : 'info',
+          method: req.method,
+          path: req.originalUrl,
+          status: res.statusCode,
+          durationMs,
+          requestId,
+        })
+      : `${new Date().toISOString()} ${req.method} ${req.originalUrl} ${res.statusCode} ${durationMs}ms ${requestId}`
     if (res.statusCode >= 500) console.error(line)
     else if (config.logLevel !== 'error') console.log(line)
   })
   next()
 })
 
+// Liveness probe: cheap, database only, used by the App Service health check.
 app.get('/api/health', async (req, res) => {
   try {
     await one('SELECT 1 AS ok')
@@ -72,6 +106,25 @@ app.get('/api/health', async (req, res) => {
   } catch {
     res.status(503).json({ status: 'degraded' })
   }
+})
+
+// Readiness probe: also proves the configured file storage is reachable, so a
+// bad Blob configuration is visible before users upload anything.
+app.get('/api/health/ready', async (req, res) => {
+  let database = true
+  try {
+    await one('SELECT 1 AS ok')
+  } catch {
+    database = false
+  }
+  const storage = await checkStorage()
+  const ok = database && storage.ok
+  res.status(ok ? 200 : 503).json({
+    status: ok ? 'ok' : 'degraded',
+    database,
+    storage,
+    time: new Date().toISOString(),
+  })
 })
 
 app.use('/api/auth', authRoutes)
@@ -88,6 +141,7 @@ app.use('/api/excel', excelRoutes)
 app.use('/api/financial', financialRoutes)
 app.use('/api/custom-fields', customFieldRoutes)
 app.use('/api/audit', auditRoutes)
+app.use('/api/files', filesRoutes)
 
 app.use('/api', (req, res) => {
   res.status(404).json({ error: `No API route for ${req.method} ${req.originalUrl}` })
@@ -166,6 +220,11 @@ async function start() {
 
   const server = app.listen(config.port, process.env.HOST || '0.0.0.0', () => {
     console.log(`[brillo] API listening on http://localhost:${config.port} (${config.isProd ? 'production' : 'development'})`)
+    console.log(
+      config.storageDriver === 'azure'
+        ? `[brillo] file storage: Azure Blob (container ${config.azureStorageContainer})`
+        : `[brillo] file storage: local disk (${config.uploadDir})`,
+    )
   })
 
   const shutdown = async (signal) => {

@@ -1,0 +1,52 @@
+name: Deploy to Azure App Service
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brillo-production
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the frontend
+        run: npm run build
+
+      - name: Run the API test suite
+        run: node --test qa/api.test.mjs
+
+      - name: Prune development dependencies
+        run: npm prune --omit=dev
+
+      - name: Remove files that must not be uploaded
+        run: |
+          rm -rf .git data backups qa
+          test -f dist/index.html || (echo "dist/index.html missing" && exit 1)
+
+      # The build and the production node_modules ship in the package, so the
+      # App Service build step is disabled (SCM_DO_BUILD_DURING_DEPLOYMENT=false)
+      # and every deployment is byte-for-byte what CI verified.
+      - name: Deploy to App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: .

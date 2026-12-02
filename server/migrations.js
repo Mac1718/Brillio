@@ -623,6 +623,63 @@ const migrations = [
       }
     },
   },
+  {
+    // File metadata lives in the database; the bytes live in the configured
+    // storage backend (local disk in development, Azure Blob in production).
+    // Import workbooks stored before this migration are registered here so they
+    // stay visible and downloadable through the same API.
+    id: '017_stored_files',
+    async run() {
+      await exec(`
+        CREATE TABLE IF NOT EXISTS stored_files (
+          id TEXT PRIMARY KEY,
+          module TEXT NOT NULL,
+          record_id TEXT,
+          kind TEXT NOT NULL DEFAULT 'upload',
+          original_name TEXT NOT NULL,
+          storage_key TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          content_type TEXT,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          checksum TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS stored_files_key_unique ON stored_files (storage_key);
+        CREATE INDEX IF NOT EXISTS stored_files_module_record ON stored_files (module, record_id);
+        CREATE INDEX IF NOT EXISTS stored_files_created ON stored_files (created_at)
+      `)
+
+      const legacy = await query(
+        "SELECT id, file_name, file_size, stored_path, imported_by, created_at FROM imports WHERE stored_path IS NOT NULL AND stored_path <> ''",
+      )
+      for (const row of legacy) {
+        const existing = await one('SELECT id FROM stored_files WHERE storage_key = ?', [row.stored_path])
+        if (existing) continue
+        await query(
+          `INSERT INTO stored_files
+             (id, module, record_id, kind, original_name, storage_key, provider, content_type, size_bytes, checksum, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            crypto.randomUUID(),
+            'assessments',
+            row.id,
+            'import',
+            row.file_name || 'import.xlsx',
+            row.stored_path,
+            'local',
+            /\\.(xls)$/i.test(row.file_name || '')
+              ? 'application/vnd.ms-excel'
+              : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            Number(row.file_size || 0),
+            null,
+            row.imported_by || null,
+            row.created_at || new Date().toISOString(),
+          ],
+        )
+      }
+    },
+  },
 ]
 
 export async function migrate() {
@@ -632,6 +689,10 @@ export async function migrate() {
       applied_at TEXT NOT NULL
     )
   `)
+
+  // Only migrations that have not been applied are executed. Startup never
+  // drops, recreates or truncates a table, so existing records always survive
+  // a deployment.
 
   for (const migration of migrations) {
     const applied = await one('SELECT id FROM schema_migrations WHERE id = ?', [migration.id])

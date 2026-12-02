@@ -13,9 +13,13 @@
     "preview": "vite preview",
     "build:world-map": "node scripts/build-world-map.mjs",
     "test:api": "node --test qa/api.test.mjs",
-    "test:enhancements": "node --test qa/enhancements.test.mjs"
+    "test:enhancements": "node --test qa/enhancements.test.mjs",
+    "test:storage": "node --test qa/storage.test.mjs"
   },
   "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@azure/storage-blob": "^12.34.0",
+    "applicationinsights": "^3.17.0",
     "bcryptjs": "^3.0.2",
     "cookie-parser": "^1.4.7",
     "country-state-city": "^3.2.0",

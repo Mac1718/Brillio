@@ -83,7 +83,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
       setPreview(null)
       setFile(null)
       if (inputRef.current) inputRef.current.value = ''
-      console.log('[SamImport] calling onImported'); onImported?.(response)
+      onImported?.(response)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -168,7 +168,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
               <div className="flex items-center gap-2 font-semibold"><CheckCircle2 size={14} /> SAM import complete</div>
               <div className="mt-1">
                 {result.summary.imported} imported · {result.summary.duplicates} duplicate{result.summary.duplicates === 1 ? '' : 's'} skipped ·{' '}
-                {result.summary.invalid} invalid skipped. Statistics refreshed from stored records.
+                {result.summary.invalid} invalid skipped.
               </div>
             </div>
           ) : null}

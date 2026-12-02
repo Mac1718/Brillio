@@ -1,7 +1,5 @@
 import express from 'express'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import path from 'node:path'
 import multer from 'multer'
 import * as XLSX from 'xlsx'
 import { config } from '../config.js'
@@ -12,6 +10,7 @@ import { HttpError } from '../lib/http.js'
 import { classificationFromPoDate, normalizeAssessment } from '../lib/validate.js'
 import { findAmbiguousVendor, normalizeVendorName, similarityPercent } from '../lib/vendors.js'
 import { recordDeletion } from '../lib/recycleBin.js'
+import { saveUpload, discardUpload } from '../lib/storedFiles.js'
 import { assessmentFilename, renderAssessmentPdf, renderBudgetRecordPdf, renderBudgetRecordsPdf } from '../lib/recordPdf.js'
 import { classifyCostType } from '../lib/costType.js'
 import { customValuesForRecords, customValuesForRecord, saveCustomValues, listCustomColumns, createCustomColumn } from '../lib/customFields.js'
@@ -459,6 +458,7 @@ router.post('/import/preview', requireWrite, upload.single('file'), async (req, 
 })
 
 router.post('/import/commit', requireWrite, upload.single('file'), async (req, res, next) => {
+  let stored = null
   try {
     fileGate(req)
     const overrides = parseOverrides(req.body?.overrides)
@@ -477,9 +477,15 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
 
     const vendors = await vendorIndex()
     const importId = crypto.randomUUID()
-    const extension = path.extname(req.file.originalname).toLowerCase()
-    const storedName = `${importId}${extension}`
-    fs.writeFileSync(path.join(config.uploadDir, storedName), req.file.buffer)
+    // The workbook is stored before the database transaction: the import either
+    // has both its records and its source file, or neither.
+    stored = await saveUpload({
+      module: 'assessments',
+      recordId: importId,
+      kind: 'import',
+      file: req.file,
+      user: req.user,
+    })
 
     const now = new Date().toISOString()
     let imported = 0
@@ -573,7 +579,7 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
           importId,
           req.file.originalname,
           req.file.size,
-          storedName,
+          stored.storageKey,
           analysis.sheetName,
           summary.total,
           imported,
@@ -616,6 +622,7 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
       sheetName: analysis.sheetName,
     })
   } catch (error) {
+    await discardUpload(stored)
     next(error)
   }
 })

@@ -96,12 +96,13 @@ export function downloadBudgetRecord(recordId, format, projectId) {
   return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: filename, filenameOverride: filename })
 }
 
-export function downloadSoftwareRecords(format, filters = {}, columnKeys = null) {
+export function downloadSoftwareRecords(format, filters = {}, columnKeys = null, ids = null) {
   const params = new URLSearchParams({ format })
   Object.entries(filters).forEach(([key, value]) => {
     if (value) params.set(key, value)
   })
   if (columnKeys?.length) params.set('columnKeys', columnKeys.join(','))
+  if (ids?.length) params.set('ids', ids.join(','))
   return downloadBlob(`/software/export?${params.toString()}`, { fallback: `SAM_Software_Records.${format}` })
 }
 

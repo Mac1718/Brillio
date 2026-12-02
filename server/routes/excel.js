@@ -14,6 +14,7 @@ import { normalisePeriods, parsePeriodHeader, periodKeyOf, periodSignature } fro
 import { mergeMappedPeriods, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
 import { customValuesForRecords, listCustomColumns, createCustomColumn, saveCustomValues } from '../lib/customFields.js'
 import { diffRecords, writeAudit, AUDIT_LABELS } from '../lib/audit.js'
+import { saveUpload, discardUpload } from '../lib/storedFiles.js'
 import { BASE_SELECT, shapeAssessment, INSERT_SQL, INSERT_COLUMNS, insertValues, UPDATE_SQL, updateValues } from './assessments.js'
 
 const router = express.Router()
@@ -474,6 +475,7 @@ router.post('/preview', requireWrite, upload.single('file'), async (req, res, ne
 })
 
 router.post('/commit', requireWrite, upload.single('file'), async (req, res, next) => {
+  let stored = null
   try {
     if (!req.file) throw new HttpError(400, 'Choose an .xlsx or .xls workbook to upload')
     if (!/\.(xlsx|xls)$/i.test(req.file.originalname)) throw new HttpError(422, 'Upload an .xlsx or .xls workbook')
@@ -518,6 +520,13 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
 
     const now = new Date().toISOString()
     const importId = crypto.randomUUID()
+    stored = await saveUpload({
+      module: 'assessments',
+      recordId: importId,
+      kind: 'import',
+      file: req.file,
+      user: req.user,
+    })
     const counts = { created: 0, updated: 0, skipped: analysis.summary.skipped, errors: analysis.summary.errors }
     const errorRows = analysis.results.filter((row) => row.action === 'error')
 
@@ -613,7 +622,7 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
           importId,
           req.file.originalname,
           req.file.size,
-          null,
+          stored.storageKey,
           analysis.parsed.sheetName,
           analysis.summary.total,
           counts.created + counts.updated,
@@ -636,6 +645,7 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
       errors: errorRows.slice(0, 50).map(publicRow),
     })
   } catch (error) {
+    await discardUpload(stored)
     next(error)
   }
 })

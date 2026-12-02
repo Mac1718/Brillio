@@ -7,6 +7,7 @@ import { one, query, tx } from '../db.js'
 import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
 import { recordDeletion } from '../lib/recycleBin.js'
+import { saveUpload, discardUpload } from '../lib/storedFiles.js'
 import { renderSoftwarePdf, renderSoftwareRecordsPdf, softwareFilename } from '../lib/recordPdf.js'
 import { LICENCE_TYPES, SOFTWARE_STATUSES, normalizeSoftware, withExpiry } from '../lib/software.js'
 import {
@@ -107,6 +108,16 @@ const SORTS = {
   'purchase-desc': 's.purchased_date DESC, LOWER(s.name) ASC',
   'name-asc': 'LOWER(s.name) ASC',
 }
+
+/** Comma-separated query parameter as a de-duplicated list of non-empty values. */
+const queryList = (value) => [
+  ...new Set(
+    String(value ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+  ),
+]
 
 const isoToday = (now = new Date()) =>
   `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`
@@ -262,12 +273,28 @@ router.get('/export', async (req, res, next) => {
       params.push(String(req.query.softwareStatus).trim().toLowerCase())
     }
 
+    // A record selection sends exactly the ids the user ticked. Without ids the
+    // export keeps its original behaviour of exporting every filtered record.
+    let selectedIds = null
+    if (req.query.ids != null) {
+      selectedIds = queryList(req.query.ids)
+      if (!selectedIds.length) throw new HttpError(422, 'Select at least one software record to export')
+      if (selectedIds.length > 1000) throw new HttpError(422, 'Export at most 1000 software records at a time')
+      clauses.push(`s.id IN (${selectedIds.map(() => '?').join(', ')})`)
+      params.push(...selectedIds)
+    }
+
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
     const order = SORTS[String(req.query.sort || '')] || SORTS['expiry-asc']
     const rows = await query(
       `SELECT s.* FROM software_assets s ${where} ORDER BY ${order}`,
       params,
     )
+    // Every ticked record must still exist, so an export never silently drops
+    // records that were deleted in another tab.
+    if (selectedIds && rows.length !== selectedIds.length) {
+      throw new HttpError(404, 'Some selected software records are no longer available. Refresh the list and try again.')
+    }
     const items = rows.map((row) => shape(row, new Date()))
     const customColumns = await listCustomColumns('software')
     const customValues = await customValuesForRecords(items.map((item) => item.id), 'software')
@@ -284,9 +311,7 @@ router.get('/export', async (req, res, next) => {
         customKey: column.key,
       })),
     ]
-    const requestedKeys = req.query.columnKeys == null
-      ? null
-      : [...new Set(String(req.query.columnKeys).split(',').map((key) => key.trim()).filter(Boolean))]
+    const requestedKeys = req.query.columnKeys == null ? null : queryList(req.query.columnKeys)
     if (requestedKeys && !requestedKeys.length) throw new HttpError(422, 'Choose at least one SAM column to download')
     if (requestedKeys?.length > 1000) throw new HttpError(422, 'Download at most 1000 SAM columns at a time')
     const columnByKey = new Map(allColumns.map((column) => [column.key, column]))
@@ -429,6 +454,7 @@ router.post('/import/preview', requireAdmin, upload.single('file'), async (req, 
 })
 
 router.post('/import/commit', requireAdmin, upload.single('file'), async (req, res, next) => {
+  let stored = null
   try {
     const { file, sheets } = await readUpload(req)
     const analysis = analyseSamSheet({
@@ -441,6 +467,10 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
     if (!importable.length) {
       return res.status(422).json({ error: 'No valid new rows were found in this file' })
     }
+
+    // The SAM workbook is kept alongside the records it produced, so the source
+    // of an import can be traced and downloaded later.
+    stored = await saveUpload({ module: 'software', kind: 'sam-import', file, user: req.user })
 
     const vendorRows = await query('SELECT id, name FROM vendors')
     const vendors = new Map(vendorRows.map((row) => [String(row.name).toLowerCase(), row.id]))
@@ -515,6 +545,7 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
       createdColumns,
     })
   } catch (error) {
+    await discardUpload(stored)
     if (/unique|duplicate/i.test(String(error.message))) {
       return res.status(409).json({ error: 'Some rows already exist in the SAM register. Nothing was imported.' })
     }

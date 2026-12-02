@@ -112,9 +112,22 @@ export async function listCustomColumns(module = 'assessments', { includeInactiv
   return rows.map(shapeCustomColumn)
 }
 
+/** Two live columns with the same label would produce duplicate headings in the
+ * table and in every export, so a label is unique per module. `exceptId` lets an
+ * update keep its own label. Deactivated columns are ignored: their values are
+ * kept but they can never be shown next to the new column. */
+async function assertLabelAvailable(module, label, exceptId = '') {
+  const clash = await query(
+    'SELECT id FROM custom_columns WHERE module = ? AND is_active = 1 AND id <> ? AND LOWER(label) = LOWER(?)',
+    [module, exceptId, label],
+  )
+  if (clash.length) throw new HttpError(422, `A column named “${label}” already exists in this module`)
+}
+
 export async function createCustomColumn(input, user) {
   const module = String(input?.module || 'assessments')
   const definition = normaliseDefinition(input)
+  await assertLabelAvailable(module, definition.label)
   const existingRows = await query('SELECT key FROM custom_columns WHERE module = ?', [module])
   const used = new Set(existingRows.map((row) => row.key))
   let key = slugKey(definition.label)
@@ -155,6 +168,8 @@ export async function updateCustomColumn(id, input, user) {
   if (!rows.length) throw new HttpError(404, 'Custom column not found')
   const row = rows[0]
   const definition = normaliseDefinition({ ...shapeCustomColumn(row), ...input }, { existing: row })
+
+  await assertLabelAvailable(row.module, definition.label, id)
 
   if (definition.type !== row.type) {
     const count = await query('SELECT COUNT(*) AS total FROM custom_values WHERE column_id = ?', [id])

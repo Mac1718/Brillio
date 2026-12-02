@@ -364,7 +364,7 @@ export default function Settings({ theme, setTheme, notify, onCleared }) {
     <div className="fade-in">
       <PageHeader
         title="Settings"
-        description="Manage your profile, password and interface preference. Administrative options live in Create Users and are limited to administrators."
+        description="Manage your profile, password and interface preference. Account administration is available under Users."
       />
 
       <div className="grid gap-4 lg:grid-cols-2">

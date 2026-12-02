@@ -1,11 +1,9 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import express from 'express'
 import { tx } from '../db.js'
-import { config } from '../config.js'
 import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
 import { writeAudit } from '../lib/audit.js'
+import { deleteObject } from '../lib/storage.js'
 
 const router = express.Router()
 router.use(authenticate, requireAdmin)
@@ -32,9 +30,14 @@ router.post('/clear-data', async (req, res, next) => {
         software: await countOf('software_assets'),
         imports: await countOf('imports'),
       }
-      const files = (await scoped.query('SELECT stored_path FROM imports'))
-        .map((row) => row.stored_path)
-        .filter(Boolean)
+      // Every registered file is removed from storage after the transaction
+      // commits. The legacy imports.stored_path column is included so files
+      // saved before the stored_files register existed are cleaned up too.
+      const files = [
+        ...(await scoped.query('SELECT storage_key FROM stored_files')).map((row) => row.storage_key),
+        ...(await scoped.query('SELECT stored_path FROM imports')).map((row) => row.stored_path),
+      ].filter(Boolean)
+      await scoped.query('DELETE FROM stored_files')
       await scoped.query('DELETE FROM import_sheets')
       await scoped.query('DELETE FROM imports')
       await scoped.query('DELETE FROM software_assets')
@@ -54,12 +57,11 @@ router.post('/clear-data', async (req, res, next) => {
     })
 
     // Stored workbooks belong to the removed imports; drop them after commit.
-    for (const name of storedFiles) {
-      try {
-        fs.unlinkSync(path.resolve(config.uploadDir, path.basename(name)))
-      } catch {
-        // A missing file must not fail the clear operation.
-      }
+    // A missing object never fails the clear operation.
+    for (const key of new Set(storedFiles)) {
+      await deleteObject(key).catch((error) =>
+        console.warn('[brillo] could not delete stored object during clear-data:', error.message),
+      )
     }
 
     res.json({ ok: true, removed: counts })

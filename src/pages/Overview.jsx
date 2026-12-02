@@ -35,8 +35,8 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
   return (
     <div className="fade-in">
       <PageHeader
-        title="Fleet Overview"
-        description={`Live view of ${assets.length} assessed assets from “${dataset.fileName}”. Every number below is derived from the stored assessment records.`}
+        title="Asset Overview"
+        description={`${assets.length} assessed asset${assets.length === 1 ? '' : 's'} from “${dataset.fileName}”, calculated from stored records.`}
         actions={
           <>
             <button type="button" className="btn" onClick={() => navigate('reports')}>
@@ -212,7 +212,7 @@ function Onboarding({ navigate, settings }) {
   return (
     <div className="fade-in">
       <PageHeader
-        title="Fleet Overview"
+        title="Asset Overview"
         description="No assessment records available yet. Every statistic starts at zero and is calculated only from records you import or enter."
       />
 
