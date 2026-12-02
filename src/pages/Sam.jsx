@@ -155,9 +155,63 @@ function SoftwareForm({ initial, statuses, columns = [], onClose, onSaved, notif
     }
   }
 
+  const fields = (
+    <>
+      <div className="form-grid">
+        <label className="field span-2">
+          <span className="field-label">Software name</span>
+          <input className="input" value={form.name} onChange={set('name')} placeholder="Microsoft 365 Business" />
+        </label>
+        <label className="field">
+          <span className="field-label">Software vendor</span>
+          <input className="input" value={form.vendorName} onChange={set('vendorName')} placeholder="Microsoft" />
+        </label>
+        <label className="field">
+          <span className="field-label">Software status</span>
+          <input className="input" list="sam-statuses" value={form.softwareStatus} onChange={set('softwareStatus')} placeholder="Active" />
+          <datalist id="sam-statuses">
+            {statuses.map((status) => <option key={status} value={status} />)}
+          </datalist>
+        </label>
+        <label className="field">
+          <span className="field-label">Purchase date</span>
+          <input className="input" type="date" value={form.purchasedDate} onChange={set('purchasedDate')} />
+          {errors.purchasedDate ? <span className="field-error">{errors.purchasedDate}</span> : null}
+        </label>
+        <label className="field">
+          <span className="field-label">Expire date</span>
+          <input className="input" type="date" value={form.expiryDate} onChange={set('expiryDate')} />
+          {errors.expiryDate ? <span className="field-error">{errors.expiryDate}</span> : null}
+        </label>
+      </div>
+
+      {columns.length ? (
+        <div className="form-grid">
+          {columns.map((column) => (
+            <label key={column.id} className="field">
+              <span className="field-label">{column.label}</span>
+              {customInput(column)}
+            </label>
+          ))}
+        </div>
+      ) : null}
+
+      {formError ? <div className="auth-error">{formError}</div> : null}
+    </>
+  )
+
+  const actions = (
+    <div className={isEdit ? 'modal-actions sam-edit-footer' : 'modal-actions'}>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="submit" className="btn btn-primary" disabled={busy}>
+        {busy ? 'Saving…' : isEdit ? 'Save changes' : 'Add software'}
+      </button>
+    </div>
+  )
+
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={isEdit ? 'Edit software' : 'Add software'}>
-      <div className="modal">
+      <div className={isEdit ? 'modal sam-edit-modal' : 'modal'}>
         <div className="modal-head">
           <div>
             <h3>{isEdit ? 'Edit Software Record' : 'Add Software Record'}</h3>
@@ -166,54 +220,9 @@ function SoftwareForm({ initial, statuses, columns = [], onClose, onSaved, notif
           <button type="button" className="btn btn-sm" onClick={onClose}>Close</button>
         </div>
 
-        <form onSubmit={submit} className="modal-body" noValidate>
-          <div className="form-grid">
-            <label className="field span-2">
-              <span className="field-label">Software name</span>
-              <input className="input" value={form.name} onChange={set('name')} placeholder="Microsoft 365 Business" />
-            </label>
-            <label className="field">
-              <span className="field-label">Software vendor</span>
-              <input className="input" value={form.vendorName} onChange={set('vendorName')} placeholder="Microsoft" />
-            </label>
-            <label className="field">
-              <span className="field-label">Software status</span>
-              <input className="input" list="sam-statuses" value={form.softwareStatus} onChange={set('softwareStatus')} placeholder="Active" />
-              <datalist id="sam-statuses">
-                {statuses.map((status) => <option key={status} value={status} />)}
-              </datalist>
-            </label>
-            <label className="field">
-              <span className="field-label">Purchase date</span>
-              <input className="input" type="date" value={form.purchasedDate} onChange={set('purchasedDate')} />
-              {errors.purchasedDate ? <span className="field-error">{errors.purchasedDate}</span> : null}
-            </label>
-            <label className="field">
-              <span className="field-label">Expire date</span>
-              <input className="input" type="date" value={form.expiryDate} onChange={set('expiryDate')} />
-              {errors.expiryDate ? <span className="field-error">{errors.expiryDate}</span> : null}
-            </label>
-          </div>
-
-          {columns.length ? (
-            <div className="form-grid">
-              {columns.map((column) => (
-                <label key={column.id} className="field">
-                  <span className="field-label">{column.label}</span>
-                  {customInput(column)}
-                </label>
-              ))}
-            </div>
-          ) : null}
-
-          {formError ? <div className="auth-error">{formError}</div> : null}
-
-          <div className="modal-actions">
-            <button type="button" className="btn" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? 'Saving…' : isEdit ? 'Save changes' : 'Add software'}
-            </button>
-          </div>
+        <form onSubmit={submit} className={isEdit ? 'sam-edit-form' : 'modal-body'} noValidate>
+          {isEdit ? <div className="modal-body sam-edit-body">{fields}</div> : fields}
+          {actions}
         </form>
       </div>
     </div>
@@ -340,7 +349,6 @@ export default function Sam({ notify, refreshKey = 0 }) {
 
   useEffect(() => {
     // Keep the page from scrolling behind SAM modals and the import panel.
-    console.log('[SAM] body-modal-open check:', { editing, columnForm, uploading })
     if (editing || columnForm || uploading) {
       document.body.classList.add('body-modal-open')
     } else {

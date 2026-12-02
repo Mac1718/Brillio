@@ -43,6 +43,28 @@ export function formatCurrency(value, _currency, compact = false) {
   return compact ? compactInr(numeric) : inrFormat.format(numeric)
 }
 
+export const isMissingValue = (value) => value == null || (typeof value === 'string' && !value.trim())
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T|$)/
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/
+
+export function formatBudgetValue(value, kind, currency) {
+  if (isMissingValue(value)) return '-'
+  if (typeof value === 'boolean') return String(value)
+  if (kind === 'period') {
+    const amount = Number(value)
+    return Number.isFinite(amount) ? formatCurrency(amount, currency) : String(value)
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? value.toLocaleString('en-IN') : '-'
+  const text = String(value).trim()
+  if (ISO_DATE.test(text)) return text.slice(0, 10)
+  if (PLAIN_NUMBER.test(text)) {
+    const amount = Number(text)
+    if (Number.isFinite(amount)) return amount.toLocaleString('en-IN')
+  }
+  return text
+}
+
 export function formatNumber(value) {
   if (value == null || Number.isNaN(value)) return '—'
   return new Intl.NumberFormat('en-IN').format(value)

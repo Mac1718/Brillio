@@ -294,7 +294,7 @@ export default function App() {
         </main>
       </div>
 
-      {selected ? <AssetDrawer asset={selected} settings={settings} onClose={() => setSelected(null)} /> : null}
+      {selected ? <AssetDrawer asset={selected} settings={settings} onClose={() => setSelected(null)} showMissingValues={page === 'inventory'} /> : null}
       {toast ? (
         <div className="toast" role="status" aria-live="polite">
           <CheckCircle2 size={15} strokeWidth={2.1} />

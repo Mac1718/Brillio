@@ -6,12 +6,12 @@ import { buildPeriodColumns, periodAmount } from '../../src/lib/periods.js'
  * reimport flow: it survives editing, adding rows and re-sorting, so a
  * workbook is matched on identity rather than on row numbers.
  *
- * Q1–Q4 and FY Forecast are year-wise: the columns in the middle of the sheet
- * are generated from the periods the exported records actually hold, so
- * Q1'26 A, Q1'27 A and FY'28 F can all be present in one workbook and none of
- * them overwrites another.
+ * The exported register uses stable Cost Q1–Q4 fields. Year-specific quarter
+ * amounts remain separately stored for reporting, while FY forecasts retain
+ * their year-wise columns in the workbook.
  */
 const COLUMNS_BEFORE_PERIODS = [
+  { key: 'department', label: 'Department', width: 18 },
   { key: 'id', label: 'Record ID', width: 38 },
   { key: 'assetId', label: 'Asset ID', width: 16 },
   { key: 'serial', label: 'Serial Number', width: 18 },
@@ -20,7 +20,6 @@ const COLUMNS_BEFORE_PERIODS = [
   { key: 'brand', label: 'Brand', width: 14 },
   { key: 'model', label: 'Model', width: 16 },
   { key: 'quantity', label: 'Quantity', width: 10, type: 'number' },
-  { key: 'department', label: 'Department', width: 18 },
   { key: 'costType', label: 'Cost Type', width: 12 },
   { key: 'projectId', label: 'Project ID', width: 14 },
   { key: 'projectName', label: 'Project Name', width: 22 },
@@ -30,6 +29,13 @@ const COLUMNS_BEFORE_PERIODS = [
   { key: 'remarks', label: 'Remarks', width: 26 },
   { key: 'employeeGl', label: 'Employee ID/GL', width: 16 },
 ]
+
+const QUARTER_COLUMNS = ['Q1', 'Q2', 'Q3', 'Q4'].map((quarter, index) => ({
+  key: `costQ${index + 1}`,
+  label: `Cost ${quarter}`,
+  width: 14,
+  type: 'currency',
+}))
 
 const COLUMNS_AFTER_PERIODS = [
   { key: 'totalBudgetFy', label: 'Total Budget FY', width: 16, type: 'currency' },
@@ -50,7 +56,7 @@ const COLUMNS_AT_END = [
 ]
 
 /** Static part of the register, kept for callers that only need the labels. */
-export const EXPORT_COLUMNS = [...COLUMNS_BEFORE_PERIODS, ...COLUMNS_AFTER_PERIODS, ...COLUMNS_AT_END]
+export const EXPORT_COLUMNS = [...COLUMNS_BEFORE_PERIODS, ...QUARTER_COLUMNS, ...COLUMNS_AFTER_PERIODS, ...COLUMNS_AT_END]
 
 const CURRENCY_FORMAT = '"₹"#,##0.00'
 const DATE_FORMAT = 'yyyy-mm-dd'
@@ -94,7 +100,7 @@ function sheetColumns(customColumns, periodColumns) {
   }))
   return [
     ...COLUMNS_BEFORE_PERIODS,
-    ...dynamic.filter((column) => column.period.kind === 'quarter'),
+    ...QUARTER_COLUMNS,
     ...COLUMNS_AFTER_PERIODS,
     ...dynamic.filter((column) => column.period.kind === 'fy'),
     ...COLUMNS_AT_END,
@@ -252,7 +258,7 @@ function readmeSheet() {
     ['3', 'Leave Record ID blank on a new row and brillo creates a new record when you upload the file.'],
     ['4', 'You may add your own columns. On import they become custom columns and are kept alongside the standard fields.'],
     ['5', 'Do not rename or delete the Record ID column.'],
-    ['6', 'Quarter columns are year-wise: Q1\'26 A is Q1 of 2026 actual, Q3\'27 F is Q3 of 2027 forecast. Each year is stored separately and no year overwrites another.'],
+    ['6', 'Cost Q1–Q4 are the canonical quarter fields for the record PO Date year. Reporting retains year-specific quarter values separately, so selecting a reporting year never mixes periods.'],
     ['7', 'FY columns such as FY\'26 F carry the full-year forecast for that year.'],
     ['8', 'Clearing a quarter cell removes that stored value. A year column that is absent from the file is left unchanged.'],
     ['9', 'PO Date decides the reporting year and quarter, so a full date (YYYY-MM-DD) is required for a record to appear in a period.'],

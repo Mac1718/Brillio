@@ -122,8 +122,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
           </div>
         </div>
 
-        <div className="sam-import-layout">
-          <div className="modal-body">
+        <div className="modal-body">
           <div
             className={`dropzone sam-dropzone ${dragging ? 'dragging' : ''}`}
             onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
@@ -272,16 +271,15 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
               
             </>
           ) : null}
-          </div>
-          <div className="modal-actions sam-import-footer">
-                <button type="button" className="btn" onClick={() => file && runPreview(file)} disabled={busy}>
-                  <RefreshCw size={13} /> Re-check
-                </button>
-                <button type="button" className="btn" onClick={reset}>Discard</button>
-                <button type="button" className="btn btn-primary" onClick={commit} disabled={!canImport || busy}>
-                  {busy ? 'Importing…' : `Import ${summary?.ready ?? 0} record${summary?.ready === 1 ? '' : 's'}`}
-                </button>
-              </div>
+        </div>
+        <div className="modal-actions sam-import-footer">
+          <button type="button" className="btn" onClick={() => file && runPreview(file)} disabled={busy}>
+            <RefreshCw size={13} /> Re-check
+          </button>
+          <button type="button" className="btn" onClick={reset}>Discard</button>
+          <button type="button" className="btn btn-primary" onClick={commit} disabled={!canImport || busy}>
+            {busy ? 'Importing…' : `Import ${summary?.ready ?? 0} record${summary?.ready === 1 ? '' : 's'}`}
+          </button>
         </div>
       </div>
     </div>

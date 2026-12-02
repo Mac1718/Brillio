@@ -1,3 +1,5 @@
+import { parsePeriodHeader } from './periods.js'
+
 // Field definitions and fuzzy header detection.
 // Every supported asset column is described here; detection is data-driven.
 
@@ -466,6 +468,11 @@ export function detectMapping(headers, fields = ASSET_FIELDS) {
         if (s > 0) pairs.push({ field: field.key, colIndex, score: s })
       })
     })
+    const period = parsePeriodHeader(rawHeader)
+    if (period?.kind === 'quarter' && period.year != null) {
+      const field = `cost${period.quarter}`
+      if (fields.some((entry) => entry.key === field)) pairs.push({ field, colIndex, score: 800 })
+    }
   })
   pairs.sort((a, b) => b.score - a.score)
 

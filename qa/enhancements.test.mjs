@@ -89,7 +89,13 @@ before(async () => {
 })
 
 after(async () => {
-  if (server) server.kill('SIGTERM')
+  if (server && server.exitCode === null) {
+    await new Promise((resolve) => {
+      server.once('exit', resolve)
+      server.kill('SIGTERM')
+      setTimeout(resolve, 3000)
+    })
+  }
   if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true })
 })
 
@@ -207,8 +213,13 @@ describe('Excel export and reimport', () => {
       assert.ok(exported.SheetNames.includes(name), `missing sheet ${name}`)
     }
     workbookHeaders = XLSX.utils.sheet_to_json(exported.Sheets['Consolidated Data'], { header: 1, defval: '' })[0]
+    assert.equal(workbookHeaders[0], 'Department')
     assert.ok(workbookHeaders.includes('Record ID'))
     assert.ok(workbookHeaders.includes('Budget Owner'))
+    for (let quarter = 1; quarter <= 4; quarter += 1) {
+      assert.equal(workbookHeaders.filter((label) => label === `Cost Q${quarter}`).length, 1)
+    }
+    assert.equal(workbookHeaders.some((label) => /^Q[1-4]['’]?\d{2}/.test(String(label))), false)
   })
 
   test('an edited workbook previews only the changed fields, then commits', async () => {

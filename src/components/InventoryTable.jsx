@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Search, SlidersHorizontal, X } from 'lucide-react'
 import { Badge } from './ui'
-import { formatCurrency, formatDate } from '../lib/format'
+import { formatCurrency, formatDate, isMissingValue } from '../lib/format'
 import { downloadRecordPdf, downloadRecordExcel } from '../lib/downloads'
 import { warrantyState } from '../lib/normalize'
 import { downloadAssets } from '../lib/exporter'
@@ -225,24 +225,24 @@ export default function InventoryTable({
                   </td>
                   {showQuantity ? <td className="mono">{asset.units}</td> : null}
                   <td>
-                    <span className="text-[12px]">{asset.category || <span className="faint">—</span>}</span>
+                    <span className="text-[12px]">{isMissingValue(asset.category) ? <span className="faint">-</span> : asset.category}</span>
                   </td>
                   <td>
-                    <div className="text-[12px]">{asset.brand || <span className="faint">—</span>}</div>
-                    {asset.model ? <div className="max-w-[160px] truncate text-[10.5px] faint">{asset.model}</div> : null}
+                    <div className="text-[12px]">{isMissingValue(asset.brand) ? <span className="faint">-</span> : asset.brand}</div>
+                    <div className="max-w-[160px] truncate text-[10.5px] faint">{isMissingValue(asset.model) ? '-' : asset.model}</div>
                   </td>
                   <td>
-                    {asset.employee ? <span className="text-[12px]">{asset.employee}</span> : <span className="badge badge-neutral">Unassigned</span>}
+                    {isMissingValue(asset.employee) ? <span className="faint">-</span> : <span className="text-[12px]">{asset.employee}</span>}
                   </td>
-                  <td className="max-w-[150px] truncate text-[12px]">{asset.department || <span className="faint">—</span>}</td>
+                  <td className="max-w-[150px] truncate text-[12px]">{isMissingValue(asset.department) ? <span className="faint">-</span> : asset.department}</td>
                   <td>
                     <Badge tone={STATUS_TONE[asset.status]} dot>
                       {asset.status}
                     </Badge>
                   </td>
-                  <td className="mono text-[11.5px] muted">{asset.purchaseDate ? formatDate(asset.purchaseDate) : '—'}</td>
+                  <td className="mono text-[11.5px] muted">{asset.purchaseDate ? formatDate(asset.purchaseDate) : '-'}</td>
                   <td className="mono text-right text-[12px]">
-                    {Number.isFinite(asset.price) ? formatCurrency(asset.price, settings.currency) : <span className="faint">—</span>}
+                    {Number.isFinite(asset.price) ? formatCurrency(asset.price, settings.currency) : <span className="faint">-</span>}
                   </td>
                   <td>
                     {asset.warrantyEnd ? (
@@ -251,7 +251,7 @@ export default function InventoryTable({
                         <span className="mono text-[10.5px] faint">{formatDate(asset.warrantyEnd)}</span>
                       </div>
                     ) : (
-                      <span className="faint">—</span>
+                      <span className="faint">-</span>
                     )}
                   </td>
                   <td className="text-right">

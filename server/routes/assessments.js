@@ -16,7 +16,7 @@ import { assessmentFilename, renderAssessmentPdf } from '../lib/recordPdf.js'
 import { classifyCostType } from '../lib/costType.js'
 import { customValuesForRecords, customValuesForRecord, saveCustomValues, listCustomColumns, createCustomColumn } from '../lib/customFields.js'
 import { diffRecords, writeAudit, AUDIT_LABELS } from '../lib/audit.js'
-import { buildPeriodColumns, normalisePeriods, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
+import { buildPeriodColumns, normalisePeriods, parsePeriodHeader, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
 import { allPeriodColumns, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
 import { ASSET_FIELDS, fieldLabel, normalizeHeader, STANDARD_ASSESSMENT_KEYS } from '../../src/lib/fields.js'
 
@@ -686,6 +686,28 @@ function sheetColumnValue(item, label, rawValue) {
   return sourceValue(rawValue)
 }
 
+function sourceColumnLabel(label) {
+  const period = parsePeriodHeader(label)
+  return period?.kind === 'quarter' && period.year != null && period.valueType === 'actual'
+    ? `Cost ${period.quarter}`
+    : label
+}
+
+function sourceQuarterValue(item, label, rawValue, periods) {
+  const period = parsePeriodHeader(label)
+  if (period?.kind === 'quarter' && period.year != null) {
+    const stored = periods.find(
+      (entry) =>
+        entry.kind === 'quarter' &&
+        entry.year === period.year &&
+        entry.quarter === period.quarter &&
+        entry.valueType === period.valueType,
+    )
+    return stored ? stored.amount : sourceValue(rawValue)
+  }
+  return sheetColumnValue(item, label, rawValue)
+}
+
 const sourceValue = (value) => {
   if (value == null) return null
   if (typeof value === 'number' || typeof value === 'boolean') return value
@@ -710,6 +732,7 @@ const sortableNumber = (value) => {
  * columns are included with their own headings, and empty cells stay empty.
  * ------------------------------------------------------------------ */
 const EXPORT_COLUMNS = [
+  ['department', 'Department', 'text'],
   ['assetId', 'Asset ID', 'text'],
   ['serial', 'Serial Number', 'text'],
   ['name', 'Asset Name', 'text'],
@@ -718,7 +741,6 @@ const EXPORT_COLUMNS = [
   ['model', 'Model', 'text'],
   ['quantity', 'Quantity', 'number'],
   ['employee', 'Assigned To', 'text'],
-  ['department', 'Department', 'text'],
   ['location', 'Location', 'text'],
   ['assetStatus', 'Status', 'text'],
   ['purchaseDate', 'Purchase Date', 'date'],
@@ -827,6 +849,7 @@ router.get('/export', async (req, res, next) => {
 
     const customUsed = customColumns.filter((column) => addHeader(column.label))
     const periodUsed = periodColumns.filter((column) => {
+      if (column.kind === 'quarter') return false
       const hasValue = recordIds.some((id) =>
         (periodValues[id] || []).some((period) => periodKeyOf(period) === column.key && period.amount != null),
       )
@@ -894,13 +917,13 @@ router.get('/export', async (req, res, next) => {
  *
  * The Asset Inventory "View Records" table. Returns every column of the
  * original worksheet, in the sheet's own order and with its own headings, for
- * every record — plus custom columns and year-wise quarter / FY forecast
- * columns that are not already present in the sheet. Nothing is dropped: the
- * header snapshot and the raw cells are stored with the record at import time.
+ * every record — plus supported fields, custom columns and year-wise quarter /
+ * FY forecast columns that are not already present in the sheet. Nothing is
+ * dropped: the header snapshot and raw cells are stored with the record at import time.
  *
  * Values keyed by `raw|<label>` come straight from the sheet; cells that are
- * blank, null or whitespace-only are returned as null so the UI can show "-"
- * without anything being written back to the database.
+ * blank, null or whitespace-only are returned as null so the UI can leave those
+ * cells empty without anything being written back to the database.
  */
 router.get('/source', async (req, res, next) => {
   try {
@@ -909,8 +932,13 @@ router.get('/source', async (req, res, next) => {
     const search = String(req.query.search || '').trim().toLowerCase()
     const sortKey = String(req.query.sort || '').trim()
     const dir = String(req.query.dir) === 'desc' ? 'desc' : 'asc'
+    const requestedIds = [...new Set(String(req.query.ids || '').split(',').map((value) => value.trim()).filter(Boolean))]
+    if (requestedIds.length > 1000) throw new HttpError(422, 'Export at most 1000 selected records at a time')
 
-    const rows = await query(`${BASE_SELECT} ORDER BY a.created_at DESC, a.id ASC`)
+    const [rows, latestImport] = await Promise.all([
+      query(`${BASE_SELECT} ORDER BY a.created_at DESC, a.id ASC`),
+      one('SELECT headers FROM imports ORDER BY created_at DESC LIMIT 1'),
+    ])
     const ids = rows.map((row) => row.id)
     const [customColumns, customValues, periodValues] = await Promise.all([
       listCustomColumns('assessments'),
@@ -918,25 +946,56 @@ router.get('/source', async (req, res, next) => {
       periodsForRecords(ids),
     ])
     const periodColumns = buildPeriodColumns(Object.values(periodValues).flat()).columns
+    const parseHeaders = (value) => {
+      try {
+        const parsed = value ? JSON.parse(value) : null
+        if (!Array.isArray(parsed) || !parsed.length) return null
+        const headers = parsed.map((label) => String(label ?? '').trim())
+        return headers.some(Boolean) ? headers : null
+      } catch {
+        return null
+      }
+    }
+    const latestHeaders = parseHeaders(latestImport?.headers) || []
+    const fallbackHeaders = STANDARD_ASSESSMENT_KEYS.map((key) => fieldLabel(key))
+    const rowHeaders = rows.map(
+      (row) => parseHeaders(row.source_headers) || (latestHeaders.length ? latestHeaders : fallbackHeaders),
+    )
 
-    const seenLabels = new Set()
     const columns = []
+    const columnByHeader = new Map()
     const addColumn = (label, key, kind) => {
       const normalized = normalizeHeader(label)
-      if (!normalized || seenLabels.has(normalized)) return
-      seenLabels.add(normalized)
-      columns.push({ key, label, kind })
+      if (!normalized) return null
+      const existing = columnByHeader.get(normalized)
+      if (existing) return existing
+      const column = { key, label, kind }
+      columns.push(column)
+      columnByHeader.set(normalized, column)
+      return column
     }
 
-    const items = rows.map((row) => {
+    latestHeaders.forEach((label) => {
+      const displayLabel = sourceColumnLabel(label)
+      addColumn(displayLabel, `raw|${displayLabel}`, 'sheet')
+    })
+    rowHeaders.forEach((headers) => headers.forEach((label) => {
+      const displayLabel = sourceColumnLabel(label)
+      addColumn(displayLabel, `raw|${displayLabel}`, 'sheet')
+    }))
+
+    const representedFields = new Set(
+      columns
+        .map((column) => FIELD_KEY_BY_HEADER.get(normalizeHeader(column.label)))
+        .filter(Boolean),
+    )
+    const standardColumns = ASSET_FIELDS.filter((field) => !representedFields.has(field.key))
+      .map((field) => addColumn(field.label, `raw|${field.label}`, 'sheet'))
+      .filter(Boolean)
+
+    const items = rows.map((row, rowIndex) => {
       const item = shape(row)
-      let headers = null
-      try {
-        const parsed = row.source_headers ? JSON.parse(row.source_headers) : null
-        if (Array.isArray(parsed) && parsed.length) headers = parsed.map((label) => String(label ?? '').trim())
-      } catch {
-        headers = null
-      }
+      const headers = rowHeaders[rowIndex]
       let raw = null
       try {
         const parsed = row.raw_row ? JSON.parse(row.raw_row) : null
@@ -946,22 +1005,27 @@ router.get('/source', async (req, res, next) => {
       }
 
       const values = {}
-      if (headers) {
+      if (headers.length) {
         headers.forEach((label, index) => {
-          addColumn(label, `raw|${label}`, 'sheet')
-          values[`raw|${label}`] = sheetColumnValue(item, label, raw ? raw[index] : null)
+          const displayLabel = sourceColumnLabel(label)
+          const column = addColumn(displayLabel, `raw|${displayLabel}`, 'sheet')
+          if (column) values[column.key] = sourceQuarterValue(item, label, raw ? raw[index] : null, periodValues[item.id] || [])
         })
       } else {
-        // No original header row: the finalized standard columns still appear,
-        // in the approved order, so no record is invisible in this view.
         STANDARD_ASSESSMENT_KEYS.forEach((key) => {
           const field = STANDARD_SOURCE_FIELDS[key]
           if (!field) return
           const label = fieldLabel(key)
-          addColumn(label, `raw|${label}`, 'sheet')
-          values[`raw|${label}`] = sourceValue(item[field])
+          const column = addColumn(label, `raw|${label}`, 'sheet')
+          values[column.key] = sourceValue(item[field])
         })
       }
+
+      standardColumns.forEach((column) => {
+        const fieldKey = FIELD_KEY_BY_HEADER.get(normalizeHeader(column.label))
+        const field = fieldKey ? RECORD_FIELD_BY_KEY[fieldKey] : null
+        values[column.key] = field ? sourceValue(item[field]) : null
+      })
 
       for (const column of customColumns) {
         const value = customValues[item.id]?.[column.key]
@@ -984,12 +1048,17 @@ router.get('/source', async (req, res, next) => {
       }
     })
 
-    // Columns added after the sheet, never duplicating a heading it already has.
+    // Custom and FY forecast columns follow the worksheet and canonical fields.
     for (const column of customColumns) addColumn(column.label, `custom|${column.key}`, 'custom')
-    for (const column of periodColumns) addColumn(column.label, `period|${column.key}`, 'period')
+    for (const column of periodColumns.filter((entry) => entry.kind === 'fy')) {
+      addColumn(column.label, `period|${column.key}`, 'period')
+    }
 
+    const selected = requestedIds.length
+      ? items.filter((item) => requestedIds.includes(item.id))
+      : items
     const filtered = search
-      ? items.filter((item) => {
+      ? selected.filter((item) => {
           const identity = [item.assetId, item.serial, item.name, item.projectId, item.projectName, item.memo]
             .filter(Boolean)
             .join(' ')
@@ -997,7 +1066,7 @@ router.get('/source', async (req, res, next) => {
           if (identity.includes(search)) return true
           return Object.values(item.values).some((value) => value != null && String(value).toLowerCase().includes(search))
         })
-      : items
+      : selected
 
     const sorted = [...filtered]
     if (sortKey) {
@@ -1014,6 +1083,57 @@ router.get('/source', async (req, res, next) => {
           : String(left).localeCompare(String(right), undefined, { numeric: true })
         return dir === 'desc' ? -comparison : comparison
       })
+    }
+
+    if (String(req.query.download || '') === 'column') {
+      const columnKey = String(req.query.columnKey || '')
+      const column = columns.find((entry) => entry.key === columnKey)
+      if (!column) throw new HttpError(422, 'Choose an available Budget column to download')
+      if (!sorted.length) throw new HttpError(404, 'No Budget records match the current selection or search')
+
+      const fieldKey = FIELD_KEY_BY_HEADER.get(normalizeHeader(column.label))
+      const fieldType = ASSET_FIELDS.find((field) => field.key === fieldKey)?.type || 'text'
+      const customColumn = column.kind === 'custom'
+        ? customColumns.find((entry) => `custom|${entry.key}` === column.key)
+        : null
+      const valueType = column.kind === 'period' ? 'currency' : customColumn?.type || fieldType
+      const currencyFields = new Set([
+        'price', 'currentValue', 'maintenanceCost', 'costQ1', 'costQ2', 'costQ3', 'costQ4',
+        'totalBudgetFy', 'spendFy', 'savings', 'excess',
+      ])
+      const currency = column.kind === 'period' || valueType === 'currency' || currencyFields.has(fieldKey)
+      const date = valueType === 'date'
+      const numeric = ['number', 'currency', 'percentage'].includes(valueType)
+      const values = sorted.map((item) => {
+        const value = item.values[columnKey]
+        if (value == null || (typeof value === 'string' && !value.trim())) return ''
+        if (date) return excelDateSerial(value) ?? String(value)
+        if (numeric) {
+          const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
+          if (!Number.isFinite(number)) return String(value)
+          return valueType === 'percentage' ? number / 100 : number
+        }
+        if (valueType === 'boolean') return Number(value) ? 'Yes' : 'No'
+        return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)
+      })
+      const worksheet = XLSX.utils.aoa_to_sheet([[column.label], ...values.map((value) => [value])])
+      const numberFormat = currency ? '"₹"#,##0.00' : valueType === 'percentage' ? '0.0%' : null
+      if (numberFormat || date) {
+        for (let row = 1; row <= values.length; row += 1) {
+          const cell = worksheet[XLSX.utils.encode_cell({ r: row, c: 0 })]
+          if (cell && cell.t === 'n') cell.z = date ? 'yyyy-mm-dd' : numberFormat
+        }
+      }
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Budget')
+      const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
+      const safeLabel = column.label.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '') || 'Column'
+      res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      res.set('Cache-Control', 'private, no-store')
+      res.set('Content-Disposition', `attachment; filename="Budget-${safeLabel}-${new Date().toISOString().slice(0, 10)}.xlsx"`)
+      res.set('X-Record-Count', String(sorted.length))
+      res.set('Content-Length', String(buffer.length))
+      return res.send(buffer)
     }
 
     const start = (page - 1) * pageSize

@@ -5,7 +5,7 @@ import SourceRecordsTable from '../components/SourceRecordsTable'
 import AssessmentEditor from '../components/AssessmentEditor'
 import { CustomColumnDialog, ManageColumnsDialog } from '../components/CustomColumnDialogs'
 import { PageHeader } from '../components/ui'
-import { downloadBudgetExcel } from '../lib/downloads'
+import { downloadBudgetColumn, downloadBudgetExcel } from '../lib/downloads'
 import { api } from '../lib/api'
 import { formatCurrency, formatDate } from '../lib/format'
 
@@ -21,12 +21,19 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   const [view, setView] = useState('records')
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [columns, setColumns] = useState([])
+  const [sourceColumns, setSourceColumns] = useState([])
+  const [selectedColumnKey, setSelectedColumnKey] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [editingId, setEditingId] = useState(null)
   const [columnModal, setColumnModal] = useState(false)
   const [manageModal, setManageModal] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState('')
+
+  useEffect(() => {
+    if (sourceColumns.some((column) => column.key === selectedColumnKey)) return
+    setSelectedColumnKey(sourceColumns.find((column) => column.label === 'Department')?.key || sourceColumns[0]?.key || '')
+  }, [sourceColumns, selectedColumnKey])
 
   const totalValue = assets.reduce((sum, asset) => sum + (Number.isFinite(asset.price) ? asset.price : 0), 0)
   const assetById = useMemo(() => new Map(assets.filter((asset) => asset.id).map((asset) => [asset.id, asset])), [assets])
@@ -89,11 +96,26 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
     }
   }
 
+  const exportColumn = async () => {
+    if (busy || !selectedColumnKey) return
+    const selectedColumn = sourceColumns.find((column) => column.key === selectedColumnKey)
+    if (!selectedColumn) return
+    setBusy('column')
+    try {
+      const result = await downloadBudgetColumn(selectedColumnKey, { ids: [...selectedIds], search: searchTerm })
+      notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported for ${selectedColumn.label} to ${result.filename}`)
+    } catch (err) {
+      notify?.(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
   return (
     <div className="fade-in">
       <PageHeader
         title="Budget"
-        description={`Budget register for “${dataset.fileName}” · ${dataset.sheetName}. Every stored column is listed in its original order, with custom columns and year-wise quarter values. Blank cells show “-”.`}
+        description={`Budget register for “${dataset.fileName}” · ${dataset.sheetName}. Imported columns stay in their original order, with missing supported fields, custom columns and FY forecast values appended. Year-specific quarter amounts retain their year for analytics. Missing values display as “-”.`}
         actions={
           <>
             <div className="inline-flex overflow-hidden rounded-[8px] border" style={{ borderColor: 'var(--border)' }} role="tablist" aria-label="Budget view">
@@ -133,6 +155,22 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
               title={searchTerm ? `Export the ${searchTerm} results` : 'Search first to export a filtered set'}
             >
               <FileSpreadsheet size={14} /> Export filtered
+            </button>
+            <label className="flex items-center gap-2 text-[12px] faint">
+              <span>Download column</span>
+              <select
+                className="select w-auto max-w-[190px]"
+                value={selectedColumnKey}
+                onChange={(event) => setSelectedColumnKey(event.target.value)}
+                aria-label="Select Budget column to download"
+              >
+                {sourceColumns.map((column) => (
+                  <option key={column.key} value={column.key}>{column.label}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="btn" onClick={exportColumn} disabled={Boolean(busy) || !selectedColumnKey}>
+              <Download size={14} /> {busy === 'column' ? 'Downloading…' : `Download ${sourceColumns.find((column) => column.key === selectedColumnKey)?.label || 'column'}`}
             </button>
           </>
         }
@@ -176,6 +214,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           onToggleSelected={toggleSelected}
           onToggleAllPage={toggleAllPage}
           onSearchTerm={setSearchTerm}
+          onColumnsChange={setSourceColumns}
           onEdit={setEditingId}
           reloadKey={reloadKey}
           onSelect={(id) => {

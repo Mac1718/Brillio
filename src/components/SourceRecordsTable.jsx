@@ -2,40 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Pencil, Search, X } from 'lucide-react'
 import { Badge } from './ui'
 import { api, toQueryString } from '../lib/api'
-import { formatCurrency } from '../lib/format'
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T|$)/
-const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/
-
-/**
- * Cell rendering. A blank, null or whitespace-only cell is shown as "-" in the
- * UI only; nothing is converted to zero or written back to the database.
- */
-function displayValue(value, kind, currency) {
-  if (value == null) return null
-  if (kind === 'period') {
-    const amount = Number(value)
-    return Number.isFinite(amount) ? formatCurrency(amount, currency) : String(value)
-  }
-  if (typeof value === 'number') return Number.isFinite(value) ? value.toLocaleString('en-IN') : null
-  const text = String(value).trim()
-  if (!text) return null
-  if (ISO_DATE.test(text)) return text.slice(0, 10)
-  if (PLAIN_NUMBER.test(text)) {
-    const amount = Number(text)
-    if (Number.isFinite(amount)) return amount.toLocaleString('en-IN')
-  }
-  return text
-}
+import { formatBudgetValue } from '../lib/format'
 
 /**
  * Budget → Records.
  *
- * Renders every column of the imported worksheet in the sheet's own order and
- * with its own headings, followed by custom columns and year-wise quarter /
- * FY forecast columns that the sheet does not already contain. The column set
- * comes from the API, which reads the header snapshot and raw cells stored with
- * each record, so nothing is dropped between Excel, the database and this table.
+ * Renders every imported worksheet column in its original order, followed by
+ * supported, custom and FY forecast columns that the sheet does not
+ * already contain. Year-stamped actual quarters use the canonical Cost Q1–Q4
+ * headings while their years remain stored for analytics.
  */
 export default function SourceRecordsTable({
   settings,
@@ -46,6 +21,7 @@ export default function SourceRecordsTable({
   onToggleSelected,
   onToggleAllPage,
   onSearchTerm,
+  onColumnsChange,
   reloadKey = 0,
 }) {
   const currency = settings?.currency || 'INR'
@@ -80,13 +56,15 @@ export default function SourceRecordsTable({
         dir: sort.key ? sort.dir : undefined,
       })
       const data = await api.get(`/assessments/source${query}`)
-      setState({ columns: data.columns || [], items: data.items || [], total: data.total || 0 })
+      const columns = data.columns || []
+      setState({ columns, items: data.items || [], total: data.total || 0 })
+      onColumnsChange?.(columns)
     } catch (err) {
       setError(err.message)
     } finally {
       setLoading(false)
     }
-  }, [term, page, pageSize, sort])
+  }, [term, page, pageSize, sort, onColumnsChange])
 
   useEffect(() => {
     load()
@@ -110,7 +88,7 @@ export default function SourceRecordsTable({
           </div>
           <p className="mt-0.5 text-[11.5px] faint">
             Every column of {fileName ? `“${fileName}”` : 'the imported sheet'} in its original order, with custom and
-            year-wise quarter columns added. Blank cells show “-”.
+            FY forecast columns added. Missing values display as “-”.
           </p>
         </div>
         <div className="relative min-w-[220px] flex-1 sm:max-w-[320px]">
@@ -180,10 +158,10 @@ export default function SourceRecordsTable({
                   </td>
                   <td className="source-index mono faint">{startIndex + index + 1}</td>
                   {state.columns.map((column) => {
-                    const shown = displayValue(item.values[column.key], column.kind, currency)
+                    const shown = formatBudgetValue(item.values[column.key], column.kind, currency)
                     return (
-                      <td key={column.key} title={shown ?? `${column.label}: empty`}>
-                        <span className="source-value">{shown ?? <span className="faint">-</span>}</span>
+                      <td key={column.key} title={shown === '-' ? `${column.label}: empty` : shown}>
+                        <span className="source-value">{shown}</span>
                       </td>
                     )
                   })}

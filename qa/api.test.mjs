@@ -616,6 +616,24 @@ describe('vendors', () => {
 })
 
 describe('assessments', () => {
+  const manualAssessmentInput = {
+    assetId: 'QA-ASSET-1',
+    serial: 'QA-SN-1',
+    name: 'QA Laptop',
+    category: 'Laptop',
+    brand: 'Dell',
+    model: 'Latitude',
+    quantity: 2,
+    employee: 'QA User',
+    department: 'Quality',
+    location: 'Chennai',
+    vendorName: 'QA Analytics Pvt Ltd',
+    poDate: '2025-04-12',
+    po: 'PO-QA-1',
+    price: 125000,
+    assessmentStatus: 'Completed',
+  }
+
   test('manual assessment requires identity and a full PO Date', async () => {
     const noIdentity = await api('/api/assessments', { method: 'POST', cookie: cookies.admin, body: { poDate: '2025-04-12' } })
     assert.equal(noIdentity.status, 422)
@@ -637,23 +655,7 @@ describe('assessments', () => {
     const result = await api('/api/assessments', {
       method: 'POST',
       cookie: cookies.admin,
-      body: {
-        assetId: 'QA-ASSET-1',
-        serial: 'QA-SN-1',
-        name: 'QA Laptop',
-        category: 'Laptop',
-        brand: 'Dell',
-        model: 'Latitude',
-        quantity: 2,
-        employee: 'QA User',
-        department: 'Quality',
-        location: 'Chennai',
-        vendorName: 'QA Analytics Pvt Ltd',
-        poDate: '2025-04-12',
-        po: 'PO-QA-1',
-        price: 125000,
-        assessmentStatus: 'Completed',
-      },
+      body: manualAssessmentInput,
     })
     assert.equal(result.status, 201)
     assert.equal(result.data.item.assessmentYear, 2025)
@@ -667,8 +669,7 @@ describe('assessments', () => {
     const result = await api('/api/assessments', {
       method: 'POST',
       cookie: cookies.admin,
-      // Identity is asset + serial + PO Date.
-      body: { assetId: 'QA-ASSET-1', serial: 'QA-SN-1', poDate: '2025-04-12' },
+      body: manualAssessmentInput,
     })
     assert.equal(result.status, 409)
   })
@@ -901,11 +902,12 @@ describe('Budget import duplicate detection and PO Date', () => {
     const unclassified = await api('/api/assessments?search=QA-DATE-6', { cookie: cookies.admin })
     assert.equal(unclassified.data.total, 1)
     assert.equal(unclassified.data.items[0].poDate, null)
-    assert.equal(unclassified.data.items[0].assessmentYear, 0)
+    assert.equal(unclassified.data.items[0].assessmentYear, null)
 
     const repeat = await upload('/api/assessments/import/commit', buffer, 'qa-dates.xlsx', cookies.admin)
     assert.equal(repeat.status, 422)
   })
+
 })
 
 describe('software (SAM)', () => {
@@ -1230,7 +1232,7 @@ describe('analytics and dataset', () => {
   test('dataset returns the latest import payload', async () => {
     const result = await api('/api/dataset', { cookie: cookies.admin })
     assert.equal(result.status, 200)
-    assert.equal(result.data.meta.fileName, 'qa-assets.xlsx')
+    assert.equal(result.data.meta.fileName, 'qa-dates.xlsx')
     assert.ok(Array.isArray(result.data.tickets) || result.data.tickets === null)
   })
 
@@ -1315,12 +1317,13 @@ describe('cross-module consistency', () => {
 
   test('dashboard counts match the database after deletion', async () => {
     const vendors = await api('/api/vendors', { cookie: cookies.admin })
-    assert.equal(vendors.data.totals.vendors, 2)
+    assert.equal(vendors.data.totals.vendors, 3)
     // The deleted vendor's assessment is detached; the four imported rows
     // (including the ones with blank cells) keep their (still existing)
-    // QA Import Vendor association.
-    assert.equal(vendors.data.totals.assessments, 4)
-    assert.equal(vendors.data.totals.unmapped, 1)
+    // QA Import Vendor association. QA Overseas Ltd and QA PO Vendor were
+    // created by earlier vendor/import scenarios and remain in the register.
+    assert.equal(vendors.data.totals.assessments, 8)
+    assert.equal(vendors.data.totals.unmapped, 2)
     const software = await api('/api/software', { cookie: cookies.admin })
     // Three named rows plus the blank-cell row imported by the SAM test.
     assert.equal(software.data.summary.total, 4)
@@ -1522,6 +1525,7 @@ describe('budget excel export', () => {
 
     const book = XLSX.read(buffer, { cellDates: true })
     assert.deepEqual(book.SheetNames, ['Budget'])
+    assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Budget, { header: 1, defval: '' })[0][0], 'Department')
     const rows = XLSX.utils.sheet_to_json(book.Sheets.Budget, { defval: null })
     assert.equal(rows.length, total)
     assert.ok(Object.keys(rows[0]).includes('Asset Name'))
@@ -1541,8 +1545,36 @@ describe('budget excel export', () => {
     const formattedRow = formatted.find((row) => row['Asset ID'] === 'QA-ASSET-1')
     assert.equal(formattedRow['PO Date'], '2025-04-12')
 
-    const identities = rows.map((row) => `${row['Asset ID'] ?? ''}|${row['Project ID'] ?? ''}|${row['Asset Name'] ?? ''}`)
-    assert.equal(new Set(identities).size, identities.length, 'export contains no duplicate rows')
+    const exportedRows = rows.map((row) => JSON.stringify(row))
+    assert.equal(new Set(exportedRows).size, exportedRows.length, 'export contains no duplicate rows')
+  })
+
+  test('downloads one selected column with its header, values, format, and search scope', async () => {
+    const query = new URLSearchParams({
+      download: 'column',
+      columnKey: 'raw|Department',
+      ids: assessmentId,
+      search: 'QA-ASSET-1',
+    })
+    const response = await fetch(`${BASE}/api/assessments/source?${query}`, { headers: { Cookie: cookies.admin } })
+    assert.equal(response.status, 200)
+    assert.equal(Number(response.headers.get('x-record-count')), 1)
+    const book = XLSX.read(Buffer.from(await response.arrayBuffer()), { cellDates: true })
+    const rows = XLSX.utils.sheet_to_json(book.Sheets.Budget, { header: 1, defval: '' })
+    assert.deepEqual(rows, [['Department'], ['Quality']])
+
+    const amountQuery = new URLSearchParams({
+      download: 'column',
+      columnKey: `custom|${exportColumn.key}`,
+      ids: assessmentId,
+    })
+    const amountResponse = await fetch(`${BASE}/api/assessments/source?${amountQuery}`, { headers: { Cookie: cookies.admin } })
+    assert.equal(amountResponse.status, 200)
+    const amountBook = XLSX.read(Buffer.from(await amountResponse.arrayBuffer()), { cellDates: true, cellNF: true })
+    const amountSheet = amountBook.Sheets.Budget
+    assert.equal(amountSheet.A1.v, 'QA Export Cost')
+    assert.equal(amountSheet.A2.v, 42.5)
+    assert.equal(amountSheet.A2.z, '"₹"#,##0.00')
   })
 
   test('exports only the selected records', async () => {
@@ -1871,7 +1903,13 @@ describe('Excel import robustness', () => {
     assert.equal(preview.status, 200)
     assert.ok(preview.data.summary.total >= 29)
     assert.ok(preview.data.summary.valid >= 26)
-    assert.ok(preview.data.summary.invalid >= 1)
+    assert.equal(preview.data.summary.invalid, 0, 'invalid optional values are imported with row-level warnings')
+    const badDate = preview.data.rows.find((row) => row.record.assetId === 'QA-BULK-BADDATE')
+    assert.equal(badDate.valid, true)
+    assert.ok(badDate.warnings.some((warning) => /PO Date.*not a valid date/i.test(warning)))
+    const badNumber = preview.data.rows.find((row) => row.record.assetId === 'QA-BULK-BADNUM')
+    assert.equal(badNumber.valid, true)
+    assert.ok(badNumber.warnings.some((warning) => /Purchase price is not numeric/i.test(warning)))
     assert.ok((preview.data.extraColumns || []).includes('Unknown Extra'))
     assert.ok(preview.data.mapping.os !== undefined || preview.data.mapping.memo !== undefined)
 

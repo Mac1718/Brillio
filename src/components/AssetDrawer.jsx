@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Download, X } from 'lucide-react'
 import { Badge, DataList } from './ui'
-import { TONE_CLASS, formatCurrency, formatDate, titleCase } from '../lib/format'
+import { TONE_CLASS, formatCurrency, formatDate, isMissingValue, titleCase } from '../lib/format'
 import { warrantyState } from '../lib/normalize'
 import { downloadAssets } from '../lib/exporter'
 
@@ -15,7 +15,7 @@ function ageLabel(date) {
   return `${years.toFixed(1)} years old`
 }
 
-export default function AssetDrawer({ asset, settings, onClose, onExport }) {
+export default function AssetDrawer({ asset, settings, onClose, onExport, showMissingValues = false }) {
   useEffect(() => {
     if (!asset) return
     const onKey = (event) => {
@@ -31,10 +31,10 @@ export default function AssetDrawer({ asset, settings, onClose, onExport }) {
 
   if (!asset) return null
   const state = warrantyState(asset, settings.warrantyAlertDays)
-  const rawRows = Object.entries(asset.raw || {}).map(([label, value]) => ({
-    label,
-    value: value instanceof Date ? formatDate(value) : String(value ?? ''),
-  }))
+  const rawRows = Object.entries(asset.raw || {}).map(([label, value]) => {
+    const text = value instanceof Date ? formatDate(value) : String(value ?? '')
+    return { label, value: showMissingValues && !text.trim() ? '-' : text }
+  })
 
   const groups = [
     {
@@ -57,7 +57,7 @@ export default function AssetDrawer({ asset, settings, onClose, onExport }) {
     {
       title: 'Assignment',
       rows: [
-        { label: 'Assigned to', value: asset.employee || 'Unassigned' },
+        { label: 'Assigned to', value: showMissingValues ? (isMissingValue(asset.employee) ? '-' : asset.employee) : asset.employee || 'Unassigned' },
         { label: 'Department', value: asset.department },
         { label: 'Location', value: asset.location },
         { label: 'Status', value: asset.statusRaw || asset.status },
@@ -128,7 +128,7 @@ export default function AssetDrawer({ asset, settings, onClose, onExport }) {
           <div className="min-w-0 flex-1">
             <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
               <span className={`badge ${TONE_CLASS[asset.status === 'Available' ? 'green' : asset.status === 'Assigned' ? 'blue' : asset.status === 'Maintenance' ? 'amber' : asset.status === 'Damaged' ? 'red' : 'neutral']}`} style={{ background: 'var(--panel-2)' }}>
-                {asset.category || 'Uncategorised'}
+                {asset.category || (showMissingValues ? '-' : 'Uncategorised')}
               </span>
               {asset.statusRaw || asset.status ? <Badge tone={asset.status === 'Damaged' ? 'red' : asset.status === 'Maintenance' ? 'amber' : asset.status === 'Available' ? 'green' : 'neutral'}>{asset.statusRaw || asset.status}</Badge> : null}
             </div>
@@ -145,7 +145,9 @@ export default function AssetDrawer({ asset, settings, onClose, onExport }) {
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {groups.map((group) => {
-            const visible = group.rows.filter((row) => row.value !== '' && row.value != null)
+            const visible = showMissingValues
+              ? group.rows.map((row) => ({ ...row, value: isMissingValue(row.value) ? '-' : row.value }))
+              : group.rows.filter((row) => !isMissingValue(row.value))
             if (!visible.length) return null
             return (
               <section key={group.title} className="mb-5">

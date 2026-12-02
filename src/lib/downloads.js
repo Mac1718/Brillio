@@ -76,3 +76,10 @@ export function downloadBudgetExcel(scope, { ids = [], search = '' } = {}) {
   if (scope === 'filtered' && search) params.set('search', search)
   return downloadBlob(`/assessments/export?${params.toString()}`, { fallback: 'Budget.xlsx' })
 }
+
+export function downloadBudgetColumn(columnKey, { ids = [], search = '' } = {}) {
+  const params = new URLSearchParams({ download: 'column', columnKey })
+  if (ids.length) params.set('ids', ids.join(','))
+  if (search) params.set('search', search)
+  return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: 'Budget-column.xlsx' })
+}
