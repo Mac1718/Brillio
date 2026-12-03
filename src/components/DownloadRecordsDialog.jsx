@@ -14,6 +14,7 @@ export default function DownloadRecordsDialog({
   onClose,
   onDownload,
   records = [],
+  initialSelectedId,
   title = 'Download Records',
   description = 'Select the records and file format to download.',
   formats = [{ value: 'xlsx', label: 'Excel', extension: '.xlsx', Icon: FileSpreadsheet }],
@@ -33,11 +34,11 @@ export default function DownloadRecordsDialog({
   // selection the user is still building.
   useEffect(() => {
     if (!open) return
-    setSelected(new Set())
+    setSelected(initialSelectedId ? new Set([initialSelectedId]) : new Set())
     setFormat(formats[0]?.value || '')
     setSearch('')
     setError('')
-  }, [open])
+  }, [open, initialSelectedId])
 
   // Drop ids that no longer exist (the record list reloaded while open).
   useEffect(() => {

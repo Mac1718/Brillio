@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, Boxes, CalendarClock, Columns3, Download, FileSpreadsheet, FileText, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
 import BulkBar from '../components/BulkBar'
-import { downloadRecordPdf, downloadRecordExcel, downloadSoftwareRecords, downloadSoftwareColumns } from '../lib/downloads'
+import { downloadSoftwareRecords, downloadSoftwareColumns } from '../lib/downloads'
 import DownloadRecordsDialog from '../components/DownloadRecordsDialog'
 import DownloadColumnsDialog from '../components/DownloadColumnsDialog'
-import FormatPopover from '../components/FormatPopover'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
 import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
 import SamImportPanel from '../components/SamImportPanel'
@@ -331,9 +330,9 @@ export default function Sam({ notify, refreshKey = 0 }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
-  const [popoverOpen, setPopoverOpen] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [downloadOpen, setDownloadOpen] = useState(false)
+  const [downloadRecord, setDownloadRecord] = useState(null)
   const [columnDownloadOpen, setColumnDownloadOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [bulk, setBulk] = useState({ busy: false, label: '' })
@@ -429,22 +428,6 @@ export default function Sam({ notify, refreshKey = 0 }) {
       else items.forEach((item) => next.add(item.id))
       return next
     })
-
-  const downloadOne = async (item) => {
-    try {
-      await downloadRecordPdf('software', item.id, `Software_${item.name || 'Record'}.pdf`)
-    } catch (err) {
-      notify?.(err.message)
-    }
-  }
-
-  const downloadExcelOne = async (item) => {
-    try {
-      await downloadRecordExcel('software', item.id, `Software_${item.name || 'Record'}.xlsx`)
-    } catch (err) {
-      notify?.(err.message)
-    }
-  }
 
   const downloadSelected = async () => {
     const ids = [...selectedIds]
@@ -608,7 +591,7 @@ export default function Sam({ notify, refreshKey = 0 }) {
               Clear
             </button>
           ) : null}
-          <button type="button" className="btn btn-sm" onClick={() => setDownloadOpen(true)} disabled={loading}>
+          <button type="button" className="btn btn-sm" onClick={() => { setDownloadRecord(null); setDownloadOpen(true) }} disabled={loading}>
             <Download size={14} /> Download
           </button>
           <button type="button" className="btn btn-sm" onClick={() => setColumnDownloadOpen(true)} disabled={loading}>
@@ -742,14 +725,18 @@ export default function Sam({ notify, refreshKey = 0 }) {
                       ))}
                       <td>
                         <div className="flex justify-end gap-1">
-                          <FormatPopover
-                            open={popoverOpen === item.id}
-                            onOpen={() => setPopoverOpen(item.id)}
-                            onClose={() => setPopoverOpen(null)}
-                            onPdf={() => downloadOne(item)}
-                            onExcel={() => downloadExcelOne(item)}
-                            recordLabel={item.name}
-                          />
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`Download ${item.name}`}
+                            title="Download Record"
+                            onClick={() => {
+                              setDownloadRecord(item)
+                              setDownloadOpen(true)
+                            }}
+                          >
+                            <Download size={14} />
+                          </button>
                           {isAdmin ? (
                             <>
                               <button type="button" className="icon-btn" onClick={() => setEditing(item)} aria-label={`Edit ${item.name}`}><Pencil size={14} /></button>
@@ -804,12 +791,16 @@ export default function Sam({ notify, refreshKey = 0 }) {
       ) : null}
       <DownloadRecordsDialog
         open={downloadOpen}
-        onClose={() => setDownloadOpen(false)}
+        onClose={() => {
+          setDownloadOpen(false)
+          setDownloadRecord(null)
+        }}
         onDownload={downloadData}
-        records={items}
+        records={downloadRecord ? [downloadRecord] : items}
+        initialSelectedId={downloadRecord?.id}
         formats={SAM_DOWNLOAD_FORMATS}
-        title="Download SAM Records"
-        description="Select the software records and file format to download."
+        title={downloadRecord ? 'Download SAM Record' : 'Download SAM Records'}
+        description={downloadRecord ? 'Choose a format for this software record.' : 'Select the software records and file format to download.'}
         viewportSafe
       />
       <DownloadColumnsDialog
