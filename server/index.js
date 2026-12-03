@@ -76,6 +76,7 @@ app.use((req, res, next) => {
   const started = Date.now()
   const requestId = crypto.randomUUID()
   res.set('X-Request-Id', requestId)
+  res.locals.requestId = requestId
   res.on('finish', () => {
     if (config.logLevel === 'silent') return
     const durationMs = Date.now() - started
@@ -173,8 +174,18 @@ app.use((error, req, res, next) => {
   if (error?.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request body is too large' })
   }
-  console.error('[brillo] unhandled error', error)
-  res.status(500).json({ error: 'Something went wrong on the server' })
+  const requestId = res.locals.requestId
+  console.error('[brillo] unhandled request error', {
+    requestId,
+    method: req.method,
+    path: req.originalUrl,
+    error: error?.message,
+    stack: error?.stack,
+  })
+  res.status(500).json({
+    error: 'The request could not be completed because of a server error.',
+    requestId,
+  })
 })
 
 /**

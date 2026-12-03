@@ -40,6 +40,11 @@ const EMPTY_FORM = {
 const filled = (values) =>
   Object.fromEntries(Object.keys(EMPTY_FORM).map((key) => [key, values?.[key] == null ? '' : String(values[key])]))
 
+const vendorErrorMessage = (error) =>
+  error?.status >= 500 && error.requestId
+    ? `${error.message} (Reference: ${error.requestId})`
+    : error?.message || 'The vendor request could not be completed.'
+
 // "Singapore, Singapore, Singapore" reads badly; repeated place parts are shown
 // once while the distinct parts keep their order.
 const placeLabel = (...parts) => {
@@ -85,12 +90,16 @@ function VendorForm({ initial, onClose, onSaved, notify }) {
     setBusy(true)
     setFormError('')
     try {
-      const result = isEdit ? await api.patch(`/vendors/${initial.id}`, form) : await api.post('/vendors', form)
+      const original = filled(initial)
+      const payload = isEdit
+        ? Object.fromEntries(Object.entries(form).filter(([key, value]) => value !== original[key]))
+        : form
+      const result = isEdit ? await api.patch(`/vendors/${initial.id}`, payload) : await api.post('/vendors', payload)
       notify?.(isEdit ? 'Vendor updated' : 'Vendor added')
       onSaved?.(result?.item || null)
     } catch (error) {
       if (error.fields) setErrors(error.fields)
-      setFormError(error.message)
+      setFormError(vendorErrorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -195,7 +204,7 @@ function VendorDrawer({ vendorId, onClose, onOpenProfile, onExport, onEdit, isAd
         if (!cancelled) setState({ loading: false, error: '', data })
       })
       .catch((error) => {
-        if (!cancelled) setState({ loading: false, error: error.message, data: null })
+        if (!cancelled) setState({ loading: false, error: vendorErrorMessage(error), data: null })
       })
     return () => {
       cancelled = true
@@ -358,7 +367,7 @@ export default function Vendors({ notify }) {
       setUnresolved(data.unresolvedLocations || [])
       setTotals(data.totals || null)
     } catch (err) {
-      setError(err.message)
+      setError(vendorErrorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -427,7 +436,7 @@ export default function Vendors({ notify }) {
       })
       .catch((err) => {
         if (listRequest.current !== requestId) return
-        notify?.(err.message)
+        notify?.(vendorErrorMessage(err))
       })
       .finally(() => {
         if (listRequest.current === requestId) setListLoading(false)
@@ -502,7 +511,7 @@ export default function Vendors({ notify }) {
       if (detailId === vendor.id) setDetailId(null)
       load()
     } catch (err) {
-      notify?.(err.message)
+      notify?.(vendorErrorMessage(err))
     }
   }
 
@@ -534,7 +543,7 @@ export default function Vendors({ notify }) {
       const result = await downloadSelectionZip('vendors', ids, 'Selected_Vendors.zip')
       notify?.(`${result.count || ids.length} vendor PDF${ids.length === 1 ? '' : 's'} downloaded as ${result.filename}`)
     } catch (err) {
-      notify?.(err.message)
+      notify?.(vendorErrorMessage(err))
     } finally {
       setBulkPdfBusy(false)
     }
@@ -562,7 +571,7 @@ export default function Vendors({ notify }) {
       if (ids.includes(expandedId)) setExpandedId(null)
       load()
     } catch (err) {
-      notify?.(err.message)
+      notify?.(vendorErrorMessage(err))
     }
   }
 

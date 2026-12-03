@@ -490,12 +490,17 @@ router.patch('/:id', requireAdmin, async (req, res, next) => {
     const existing = await one('SELECT * FROM vendors WHERE id = ?', [req.params.id])
     if (!existing) throw new HttpError(404, 'Vendor not found')
 
-    const errors = validateVendor(req.body || {}, { partial: true })
+    const body = req.body
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(422).json({ error: 'Vendor update must be a JSON object' })
+    }
+
+    const errors = validateVendor(body, { partial: true })
     if (Object.keys(errors).length) return res.status(422).json({ error: 'Please correct the highlighted fields', fields: errors })
 
-    const nextName = req.body.name !== undefined ? text(req.body.name, 160) : existing.name
-    const nextCity = req.body.city !== undefined ? text(req.body.city, 100) : existing.city
-    if (!nextName || !nextCity) return res.status(422).json({ error: 'Vendor name and city are required' })
+    const nextName = body.name !== undefined ? text(body.name, 160) : existing.name
+    const nextCity = body.city !== undefined ? text(body.city, 100) : existing.city
+    if (!nextName) return res.status(422).json({ error: 'Vendor name is required' })
 
     const clash = await one('SELECT id FROM vendors WHERE name_normalized = ? AND id <> ?', [
       normalizeVendorName(nextName),
@@ -510,14 +515,14 @@ router.patch('/:id', requireAdmin, async (req, res, next) => {
         nextName,
         normalizeVendorName(nextName),
         nextCity,
-        req.body.state !== undefined ? text(req.body.state, 100) || '' : existing.state,
-        req.body.country !== undefined ? text(req.body.country, 100) : existing.country,
-        req.body.address !== undefined ? text(req.body.address, 500) : existing.address,
-        req.body.contactPerson !== undefined ? text(req.body.contactPerson, 160) : existing.contact_person,
-        req.body.email !== undefined ? text(req.body.email, 200) : existing.email,
-        req.body.phone !== undefined ? text(req.body.phone, 60) : existing.phone,
-        req.body.category !== undefined ? text(req.body.category, 80) : existing.category,
-        req.body.notes !== undefined ? text(req.body.notes, 1000) : existing.notes,
+        body.state !== undefined ? text(body.state, 100) || '' : existing.state,
+        body.country !== undefined ? text(body.country, 100) : existing.country,
+        body.address !== undefined ? text(body.address, 500) : existing.address,
+        body.contactPerson !== undefined ? text(body.contactPerson, 160) : existing.contact_person,
+        body.email !== undefined ? text(body.email, 200) : existing.email,
+        body.phone !== undefined ? text(body.phone, 60) : existing.phone,
+        body.category !== undefined ? text(body.category, 80) : existing.category,
+        body.notes !== undefined ? text(body.notes, 1000) : existing.notes,
         new Date().toISOString(),
         existing.id,
       ],

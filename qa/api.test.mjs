@@ -576,6 +576,22 @@ describe('vendors', () => {
     const blank = await api(`/api/vendors/${vendorId}`, { method: 'PATCH', cookie: cookies.admin, body: { city: '  ' } })
     assert.equal(blank.status, 422)
 
+    const badEmail = await api(`/api/vendors/${vendorId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { email: 'not-an-email' },
+    })
+    assert.equal(badEmail.status, 422)
+    assert.ok(badEmail.data.fields.email)
+
+    const invalidBody = await api(`/api/vendors/${vendorId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: [],
+    })
+    assert.equal(invalidBody.status, 422)
+    assert.match(invalidBody.data.error, /JSON object/)
+
     const missing = await api('/api/vendors/3fa85f64-5717-4562-b3fc-2c963f66afa6', {
       method: 'PATCH',
       cookie: cookies.admin,
@@ -829,6 +845,27 @@ describe('assessments', () => {
 
     const vendors = await api('/api/vendors?search=QA Import Vendor', { cookie: cookies.admin })
     assert.equal(vendors.data.items.length, 1)
+  })
+
+  test('an imported vendor with no city can be fetched and updated without changing its city', async () => {
+    const vendors = await api('/api/vendors?search=QA Import Vendor', { cookie: cookies.admin })
+    assert.equal(vendors.status, 200)
+    assert.equal(vendors.data.items.length, 1)
+    const importedVendorId = vendors.data.items[0].id
+    assert.equal(vendors.data.items[0].city, '')
+
+    const detail = await api(`/api/vendors/${importedVendorId}`, { cookie: cookies.admin })
+    assert.equal(detail.status, 200)
+    assert.equal(detail.data.item.city, '')
+
+    const updated = await api(`/api/vendors/${importedVendorId}`, {
+      method: 'PATCH',
+      cookie: cookies.admin,
+      body: { notes: 'Added details to imported vendor' },
+    })
+    assert.equal(updated.status, 200)
+    assert.equal(updated.data.item.city, '')
+    assert.equal(updated.data.item.notes, 'Added details to imported vendor')
   })
 
   test('manager cannot import assessments', async () => {

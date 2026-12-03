@@ -1,10 +1,11 @@
 export class ApiError extends Error {
-  constructor(message, { status = 0, fields = null, payload = null } = {}) {
+  constructor(message, { status = 0, fields = null, payload = null, requestId = null } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.fields = fields
     this.payload = payload
+    this.requestId = requestId
   }
 }
 
@@ -37,6 +38,7 @@ async function request(path, { method = 'GET', body, form, signal } = {}) {
       status: response.status,
       fields: payload?.fields || null,
       payload,
+      requestId: response.headers.get('X-Request-Id') || payload?.requestId || null,
     })
   }
   return payload
