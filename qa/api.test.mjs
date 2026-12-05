@@ -1764,8 +1764,8 @@ describe('budget excel export', () => {
 
   test('downloads one Budget record with standard and dynamic period columns in XLSX and PDF formats', async () => {
     const expectedHeaders = [
-      'Department', 'Cost Type', 'Project ID', 'Proj Name', 'Category', 'Memo/Description', 'BAU',
-      'Vendor Name', 'Remarks', 'Total of Q1-Q4',
+      'Department', 'Cost Type', 'Project ID', 'Proj Name', 'Category', 'Memo', 'Description', 'BAU',
+      'Vendor Name', 'Location', 'Remarks', 'Total of Q1-Q4',
       'Total Budget FY', 'Spend', 'Savings', 'Difference of Total Budget vs Spend', 'Excess',
       'Excess of Total Budget vs Spend', 'PO #', 'PO Date', 'PR #', 'PR Date',
     ]
@@ -2124,17 +2124,17 @@ describe('Excel import robustness', () => {
     assert.equal(badNumber.valid, true)
     assert.ok(badNumber.warnings.some((warning) => /Purchase price is not numeric/i.test(warning)))
     assert.ok((preview.data.extraColumns || []).includes('Unknown Extra'))
-    assert.ok(preview.data.mapping.os !== undefined || preview.data.mapping.memo !== undefined)
+    assert.ok(preview.data.mapping.os !== undefined || preview.data.mapping.description !== undefined)
 
     const commit = await upload('/api/assessments/import/commit', buffer, 'qa-bulk.xlsx', cookies.admin)
     assert.ok([200, 201].includes(commit.status), `unexpected commit status ${commit.status}`)
     assert.ok(commit.data.summary.imported >= 26)
 
     const unicode = await api('/api/assessments?search=QA-BULK-7', { cookie: cookies.admin })
-    // The sheet's Description column maps to the memo field, not the name.
-    assert.ok(unicode.data.items.some((item) => item.memo && item.memo.includes('ünïcode ✓')))
+    // The sheet's Description column is a field of its own, not the memo.
+    assert.ok(unicode.data.items.some((item) => item.description && item.description.includes('ünïcode ✓')))
     const long = await api('/api/assessments?search=QA-BULK-LONG', { cookie: cookies.admin })
-    assert.ok(long.data.items.some((item) => item.memo && item.memo.length > 250))
+    assert.ok(long.data.items.some((item) => item.description && item.description.length > 250))
     const custom = await api('/api/custom-fields?module=assessments', { cookie: cookies.admin })
     assert.ok(custom.data.items.some((column) => column.label === 'Unknown Extra'))
 
@@ -2259,6 +2259,8 @@ describe('Budget edit field mapping', () => {
       projectId: 'PRJ-QA-2',
       projectName: 'QA Project Two',
       memo: 'QA memo two',
+      description: 'QA description two',
+      location: 'Hyderabad',
       remarks: 'QA remarks two',
       vendorName: 'QA Vendor Two',
       periods: [
@@ -2349,8 +2351,10 @@ describe('Budget edit field mapping', () => {
     const cell = (label) => data[headers.indexOf(label)]
     assert.equal(cell('Project ID'), 'PRJ-QA-2')
     assert.equal(cell('Project Name'), 'QA Project Two')
-    assert.equal(cell('Memo Header / Description'), 'QA memo two')
-    assert.equal(cell('Vendor'), 'QA Vendor Two')
+    assert.equal(cell('Memo'), 'QA memo two')
+    assert.equal(cell('Description'), 'QA description two')
+    assert.equal(cell('Vendor Name'), 'QA Vendor Two')
+    assert.equal(cell('Location'), 'Hyderabad')
     assert.equal(Number(String(cell("Q2'26 A")).replace(/[^0-9.-]/g, '')), 7777)
     assert.equal(Number(String(cell('Total Budget FY')).replace(/[^0-9.-]/g, '')), 110)
   })

@@ -50,7 +50,14 @@ const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/
 
 export function formatBudgetValue(value, kind, currency) {
   if (isMissingValue(value)) return '-'
-  if (typeof value === 'boolean') return String(value)
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  if (kind === 'currency') return formatCurrency(value, currency)
+  if (kind === 'boolean') {
+    const text = String(value).trim().toLowerCase()
+    if (['1', 'true', 'yes'].includes(text)) return 'Yes'
+    if (['0', 'false', 'no'].includes(text)) return 'No'
+    return String(value)
+  }
   if (kind === 'period') {
     const amount = Number(value)
     return Number.isFinite(amount) ? formatCurrency(amount, currency) : String(value)
@@ -58,7 +65,10 @@ export function formatBudgetValue(value, kind, currency) {
   if (typeof value === 'number') return Number.isFinite(value) ? value.toLocaleString('en-IN') : '-'
   const text = String(value).trim()
   if (ISO_DATE.test(text)) return text.slice(0, 10)
-  if (PLAIN_NUMBER.test(text)) {
+  // Only numeric columns get thousands separators. Text columns (Location,
+  // Memo, Description, Remarks, BAU) are shown exactly as stored, so a value
+  // such as "560001" is never rewritten into "5,60,001".
+  if (PLAIN_NUMBER.test(text) && (kind === 'number' || kind === 'percentage' || kind === 'currency')) {
     const amount = Number(text)
     if (Number.isFinite(amount)) return amount.toLocaleString('en-IN')
   }

@@ -39,7 +39,7 @@ const TITLES = {
   uploads: 'Uploaded Files',
   assessments: 'Assessment Records',
   analytics: 'Quarterly & Yearly Analytics',
-  inventory: 'Budget',
+  inventory: 'Application Budget',
   hardware: 'Hardware Components',
   warranty: 'Warranty & Maintenance',
   departments: 'Department Analytics',
@@ -63,6 +63,9 @@ export default function App() {
   const [theme, setTheme] = usePersistentState('itam.theme.v1', 'light')
   const [page, setPage] = useState('overview')
   const [menuOpen, setMenuOpen] = useState(false)
+  // Desktop collapse is a separate state from the mobile drawer: on a large
+  // screen the hamburger shrinks the rail and the page reclaims the width.
+  const [sidebarCollapsed, setSidebarCollapsed] = usePersistentState('itam.sidebar.v1', false)
   const [selected, setSelected] = useState(null)
   const [toast, setToast] = useState(null)
   const [refreshToken, setRefreshToken] = useState(0)
@@ -261,7 +264,7 @@ export default function App() {
 
   return (
     <ConfirmProvider>
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'collapsed' : ''}`}>
       <Sidebar
         page={page}
         onNavigate={navigate}
@@ -271,6 +274,7 @@ export default function App() {
         user={user}
         onLogout={logout}
         open={menuOpen}
+        collapsed={sidebarCollapsed}
         onClose={() => setMenuOpen(false)}
       />
 
@@ -280,7 +284,12 @@ export default function App() {
           dataset={dataset}
           theme={theme === 'dark' ? 'dark' : 'light'}
           onToggleTheme={toggleTheme}
-          onMenu={() => setMenuOpen(true)}
+          collapsed={sidebarCollapsed}
+          onMenu={() => {
+            const desktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
+            if (desktop) setSidebarCollapsed(!sidebarCollapsed)
+            else setMenuOpen(true)
+          }}
           onUpload={isAdmin ? () => navigate('excel') : null}
           user={user}
         />

@@ -69,6 +69,7 @@ const shape = (row) => {
   projectId: row.project_id,
   projectName: row.project_name,
   memo: row.memo,
+  description: row.description,
   bau: row.bau,
   remarks: row.remarks,
   employeeGl: row.employee_gl,
@@ -100,7 +101,7 @@ const INSERT_COLUMNS = [
   'location', 'asset_status', 'purchase_date', 'price', 'current_value', 'warranty_start', 'warranty_end',
   'storage', 'storage_type', 'ram', 'processor', 'os', 'vendor_id', 'vendor_name',
   'assessment_year', 'assessment_quarter', 'assessment_status', 'notes',
-  'cost_type', 'project_id', 'project_name', 'memo', 'bau', 'remarks', 'employee_gl',
+  'cost_type', 'project_id', 'project_name', 'memo', 'description', 'bau', 'remarks', 'employee_gl',
   'total_budget_fy', 'spend_fy', 'savings', 'excess',
   'po', 'po_date', 'pr', 'pr_date',
   'source', 'import_id', 'raw_row', 'source_headers', 'dedupe_key', 'created_by', 'created_at', 'updated_at',
@@ -116,7 +117,7 @@ function insertValues({ id, record, vendorId, source, importId, rawRow, sourceHe
     record.currentValue, record.warrantyStart, record.warrantyEnd, record.storage, record.storageType, record.ram,
     record.processor, record.os, vendorId, record.vendorName,
     record.assessmentYear, record.assessmentQuarter, record.assessmentStatus, record.notes,
-    record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks, record.employeeGl,
+    record.costType, record.projectId, record.projectName, record.memo, record.description, record.bau, record.remarks, record.employeeGl,
     record.totalBudgetFy, record.spendFy,
     record.savings, record.excess, record.po, record.poDate, record.pr, record.prDate,
     source, importId, rawRow, sourceHeaders, dedupeKey, userId, now, now,
@@ -129,7 +130,7 @@ const UPDATE_SQL = `
     department = ?, location = ?, asset_status = ?, purchase_date = ?, price = ?, current_value = ?,
     warranty_start = ?, warranty_end = ?, storage = ?, storage_type = ?, ram = ?, processor = ?, os = ?,
     vendor_id = ?, vendor_name = ?, assessment_year = ?, assessment_quarter = ?,
-    assessment_status = ?, notes = ?, cost_type = ?, project_id = ?, project_name = ?, memo = ?, bau = ?,
+    assessment_status = ?, notes = ?, cost_type = ?, project_id = ?, project_name = ?, memo = ?, description = ?, bau = ?,
     remarks = ?, employee_gl = ?, total_budget_fy = ?, spend_fy = ?,
     savings = ?, excess = ?, po = ?, po_date = ?, pr = ?, pr_date = ?, dedupe_key = ?, updated_at = ?
   WHERE id = ?
@@ -141,7 +142,7 @@ const updateValues = (record, vendorId, dedupeKey, now, id) => [
   record.currentValue, record.warrantyStart, record.warrantyEnd, record.storage, record.storageType, record.ram,
   record.processor, record.os, vendorId, record.vendorName,
   record.assessmentYear, record.assessmentQuarter, record.assessmentStatus, record.notes,
-  record.costType, record.projectId, record.projectName, record.memo, record.bau, record.remarks, record.employeeGl,
+  record.costType, record.projectId, record.projectName, record.memo, record.description, record.bau, record.remarks, record.employeeGl,
   record.totalBudgetFy, record.spendFy,
   record.savings, record.excess, record.po, record.poDate, record.pr, record.prDate,
   dedupeKey, now, id,
@@ -637,6 +638,7 @@ const STANDARD_SOURCE_FIELDS = {
   projectName: 'projectName',
   category: 'category',
   memo: 'memo',
+  description: 'description',
   bau: 'bau',
   supplier: 'vendorName',
   remarks: 'remarks',
@@ -671,7 +673,7 @@ const RECORD_FIELD_BY_KEY = {
   purchaseDate: 'purchaseDate', price: 'price', currentValue: 'currentValue', warrantyStart: 'warrantyStart',
   warrantyEnd: 'warrantyEnd', storage: 'storage', storageType: 'storageType', ram: 'ram', processor: 'processor',
   os: 'os', supplier: 'vendorName', assessmentStatus: 'assessmentStatus', notes: 'notes', costType: 'costType',
-  projectId: 'projectId', projectName: 'projectName', memo: 'memo', bau: 'bau', remarks: 'remarks',
+  projectId: 'projectId', projectName: 'projectName', memo: 'memo', description: 'description', bau: 'bau', remarks: 'remarks',
   employeeGl: 'employeeGl',
   totalBudgetFy: 'totalBudgetFy', spendFy: 'spendFy', savings: 'savings', excess: 'excess', po: 'po',
   poDate: 'poDate', pr: 'pr', prDate: 'prDate',
@@ -736,11 +738,16 @@ const EXPORT_COLUMNS = [
   ['serial', 'Serial Number', 'text'],
   ['name', 'Asset Name', 'text'],
   ['category', 'Category', 'text'],
+  ['memo', 'Memo', 'text'],
+  ['description', 'Description', 'text'],
+  ['bau', 'BAU', 'text'],
+  ['vendorName', 'Vendor Name', 'text'],
+  ['location', 'Location', 'text'],
+  ['remarks', 'Remarks', 'text'],
   ['brand', 'Brand / Manufacturer', 'text'],
   ['model', 'Model', 'text'],
   ['quantity', 'Quantity', 'number'],
   ['employee', 'Assigned To', 'text'],
-  ['location', 'Location', 'text'],
   ['assetStatus', 'Status', 'text'],
   ['purchaseDate', 'Purchase Date', 'date'],
   ['price', 'Purchase Price', 'number'],
@@ -752,12 +759,9 @@ const EXPORT_COLUMNS = [
   ['ram', 'RAM', 'text'],
   ['processor', 'Processor', 'text'],
   ['os', 'Operating System', 'text'],
-  ['vendorName', 'Vendor', 'text'],
   ['costType', 'Cost Type', 'text'],
   ['projectId', 'Project ID', 'text'],
   ['projectName', 'Project Name', 'text'],
-  ['memo', 'Memo Header / Description', 'text'],
-  ['bau', 'BAU', 'text'],
   ['po', 'PO', 'text'],
   ['poDate', 'PO Date', 'date'],
   ['pr', 'PR', 'text'],
@@ -769,7 +773,6 @@ const EXPORT_COLUMNS = [
   ['assessmentStatus', 'Assessment Status', 'text'],
   ['employeeGl', 'Employee ID / GL', 'text'],
   ['notes', 'Notes', 'text'],
-  ['remarks', 'Remarks', 'text'],
 ]
 
 /**
@@ -921,6 +924,9 @@ router.get('/source', async (req, res, next) => {
     const page = Math.max(1, Number(req.query.page) || 1)
     const pageSize = Math.min(200, Math.max(5, Number(req.query.pageSize) || 50))
     const search = String(req.query.search || '').trim().toLowerCase()
+    // The Budget table searches by Project ID. `search` stays as the broader
+    // "match any value" filter used by downloads and older links.
+    const projectIdFilter = String(req.query.projectId || '').trim().toLowerCase()
     const sortKey = String(req.query.sort || '').trim()
     const dir = String(req.query.dir) === 'desc' ? 'desc' : 'asc'
     const requestedIds = [...new Set(String(req.query.ids || '').split(',').map((value) => value.trim()).filter(Boolean))]
@@ -1057,8 +1063,11 @@ router.get('/source', async (req, res, next) => {
     const selected = requestedIds.length
       ? items.filter((item) => requestedIds.includes(item.id))
       : items
+    const byProjectId = projectIdFilter
+      ? selected.filter((item) => String(item.projectId || '').toLowerCase().includes(projectIdFilter))
+      : selected
     const filtered = search
-      ? selected.filter((item) => {
+      ? byProjectId.filter((item) => {
           const identity = [item.assetId, item.serial, item.name, item.projectId, item.projectName, item.memo]
             .filter(Boolean)
             .join(' ')
@@ -1066,7 +1075,7 @@ router.get('/source', async (req, res, next) => {
           if (identity.includes(search)) return true
           return Object.values(item.values).some((value) => value != null && String(value).toLowerCase().includes(search))
         })
-      : selected
+      : byProjectId
 
     const sorted = [...filtered]
     if (sortKey) {
@@ -1403,6 +1412,7 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
       projectId: pick('projectId', 'project_id'),
       projectName: pick('projectName', 'project_name'),
       memo: pick('memo', 'memo'),
+      description: pick('description', 'description'),
       bau: pick('bau', 'bau'),
       remarks: pick('remarks', 'remarks'),
       employeeGl: pick('employeeGl', 'employee_gl'),

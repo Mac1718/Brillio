@@ -99,6 +99,7 @@ const RECORD_KEY = {
   projectId: 'projectId',
   projectName: 'projectName',
   memo: 'memo',
+  description: 'description',
   bau: 'bau',
   remarks: 'remarks',
   totalBudgetFy: 'totalBudgetFy',

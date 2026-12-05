@@ -41,6 +41,14 @@ export default function SourceRecordsTable({
     () => [
       ...BUDGET_SHEET_COLUMNS.map((column) => ({ ...column, source: resolveBudgetSourceColumn(state.columns, column) })),
       ...state.columns
+        .filter((column) => column.kind === 'custom')
+        .map((column) => ({
+          ...column,
+          type: column.type === 'currency' || column.type === 'boolean' ? column.type : 'text',
+          width: 170,
+          source: column,
+        })),
+      ...state.columns
         .filter((column) => column.kind === 'period')
         .map((column) => ({ ...column, type: 'currency', width: 145, source: column })),
     ],
@@ -85,7 +93,7 @@ export default function SourceRecordsTable({
     setError('')
     try {
       const query = toQueryString({
-        search: term,
+        projectId: term,
         page,
         pageSize,
         sort: sort.key || undefined,
@@ -137,10 +145,10 @@ export default function SourceRecordsTable({
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
           <input
             className="input source-search-input"
-            placeholder="Search any column…"
+            placeholder="Search by Project ID…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            aria-label="Search every column"
+            aria-label="Search by Project ID"
           />
           {search ? (
             <button

@@ -8,7 +8,7 @@ import { cleanText, isoDate, parseAssessmentDate, parseNumber } from './validate
  * columns. A user-supplied label can therefore never reach the SQL parser:
  * every identifier is generated here and validated against a fixed pattern.
  */
-export const CUSTOM_FIELD_TYPES = ['text', 'number', 'currency', 'date', 'dropdown', 'boolean', 'percentage']
+export const CUSTOM_FIELD_TYPES = ['text', 'number', 'currency', 'date', 'dropdown', 'boolean', 'percentage', 'multiline']
 
 const KEY_PATTERN = /^cf_[a-z0-9_]{1,48}$/
 
@@ -101,6 +101,7 @@ export function validateCustomValue(type, raw, { options = [], required = false 
     if (!match) return { error: `“${text.slice(0, 30)}” is not one of the allowed values` }
     return { value: match }
   }
+  if (type === 'multiline') return { value: cleanText(raw, 5000) }
   return { value: cleanText(raw, 500) }
 }
 

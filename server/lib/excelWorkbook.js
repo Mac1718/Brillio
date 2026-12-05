@@ -22,9 +22,11 @@ const COLUMNS_BEFORE_PERIODS = [
   { key: 'costType', label: 'Cost Type', width: 12 },
   { key: 'projectId', label: 'Project ID', width: 14 },
   { key: 'projectName', label: 'Project Name', width: 22 },
-  { key: 'memo', label: 'Memo header/Description', width: 26 },
+  { key: 'memo', label: 'Memo', width: 24 },
+  { key: 'description', label: 'Description', width: 30 },
   { key: 'bau', label: 'BAU', width: 10 },
-  { key: 'vendorName', label: 'Vendor Name / Role', width: 22 },
+  { key: 'vendorName', label: 'Vendor Name', width: 22 },
+  { key: 'location', label: 'Location', width: 18 },
   { key: 'remarks', label: 'Remarks', width: 26 },
   { key: 'employeeGl', label: 'Employee ID/GL', width: 16 },
 ]

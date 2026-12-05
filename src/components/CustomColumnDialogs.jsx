@@ -1,15 +1,17 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Pencil, Trash2, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { useConfirm } from './ConfirmDialog'
 
 const TYPE_OPTIONS = [
   ['text', 'Text'],
+  ['multiline', 'Multiline Text'],
   ['number', 'Number'],
-  ['currency', 'Currency'],
+  ['currency', 'Currency (INR)'],
   ['date', 'Date'],
   ['dropdown', 'Dropdown'],
-  ['boolean', 'Boolean'],
+  ['boolean', 'Yes/No'],
   ['percentage', 'Percentage'],
 ]
 
@@ -47,12 +49,16 @@ export function CustomColumnDialog({ column = null, module = 'assessments', noti
     }
   }
 
-  return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={isEdit ? 'Edit custom column' : 'Add custom column'}>
-      <div className="modal">
+  // Rendered through a portal so the dialog is always laid out against the
+  // viewport. Opened from "Manage columns" it would otherwise sit inside that
+  // dialog's overlay and inherit its padding/offset, which pushed the popup
+  // off-centre and clipped it on short screens.
+  return createPortal(
+    <div className="modal-overlay custom-column-overlay" role="dialog" aria-modal="true" aria-label={isEdit ? 'Edit custom column' : 'Add custom column'}>
+      <div className="modal custom-column-modal">
         <div className="modal-head">
           <div>
-            <h2 className="card-title">{isEdit ? 'Edit custom column' : 'Add custom column'}</h2>
+            <h3>{isEdit ? 'Edit custom column' : 'Add custom column'}</h3>
             <p className="card-subtitle">
               Applies to every record and is included in Excel exports. Existing records show “-” until a value is entered.
             </p>
@@ -81,14 +87,21 @@ export function CustomColumnDialog({ column = null, module = 'assessments', noti
             </label>
             {form.type === 'dropdown' ? (
               <label className="field mt-3">
-                <span className="field-label">Dropdown values (comma or new line separated)</span>
+                <span className="field-label">Dropdown options (comma or new line separated)</span>
                 <textarea
                   className="textarea"
                   rows={3}
                   value={form.options}
                   onChange={(event) => setForm((prev) => ({ ...prev, options: event.target.value }))}
+                  required
                 />
               </label>
+            ) : null}
+            {form.type === 'currency' ? (
+              <p className="mt-2 text-[11px] faint">Values are stored as numbers and displayed in Indian rupee formatting.</p>
+            ) : null}
+            {form.type === 'multiline' ? (
+              <p className="mt-2 text-[11px] faint">Records get a multi-line text box; exports keep the line breaks.</p>
             ) : null}
             <label className="field mt-3">
               <span className="field-label">Default value</span>
@@ -111,7 +124,8 @@ export function CustomColumnDialog({ column = null, module = 'assessments', noti
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -171,7 +185,8 @@ export function ManageColumnsDialog({ columns, module = 'assessments', notify, o
           )}
         </div>
         <div className="modal-actions">
-          <button type="button" className="btn" onClick={onClose}>Done</button>
+          <button type="button" className="btn" onClick={() => setEditing({})} disabled={busy}>Add column</button>
+          <button type="button" className="btn btn-primary" onClick={onClose}>Done</button>
         </div>
       </div>
       {editing ? (

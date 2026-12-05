@@ -202,7 +202,7 @@ const DEDUPE_FIELDS = [
   'assetId', 'serial', 'name', 'category', 'brand', 'model', 'quantity',
   'employee', 'department', 'location', 'purchaseDate', 'price', 'currentValue',
   'warrantyStart', 'warrantyEnd', 'storage', 'storageType', 'ram', 'processor', 'os',
-  'vendorName', 'costType', 'projectId', 'projectName', 'memo', 'bau', 'remarks',
+  'vendorName', 'costType', 'projectId', 'projectName', 'memo', 'description', 'bau', 'remarks',
   'employeeGl', 'totalBudgetFy', 'spendFy',
   'savings', 'excess', 'po', 'poDate', 'pr', 'prDate',
 ]
@@ -272,10 +272,11 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
   const serial = cleanText(input.serial, 160)
   const projectId = cleanText(input.projectId, 120)
   const memo = cleanText(input.memo, 400)
+  const description = cleanText(input.description, 2000)
 
-  if (!assetId && !serial && !projectId && !memo) {
+  if (!assetId && !serial && !projectId && !memo && !description) {
     if (lenient) warnings.push('No Asset ID, Serial Number, Project ID or Memo; the row was kept and identified by its contents')
-    else errors.push('Requires an Asset ID, Serial Number, Project ID or Memo header/Description')
+    else errors.push('Requires an Asset ID, Serial Number, Project ID, Memo or Description')
   }
 
   // Financial year and quarter come only from a valid PO Date. A blank or
@@ -352,6 +353,7 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
     projectId,
     projectName: cleanText(input.projectName, 200),
     memo,
+    description,
     bau: cleanText(input.bau, 60),
     remarks: cleanText(input.remarks, 2000),
     employeeGl: cleanText(input.employeeGl, 120),
@@ -378,7 +380,7 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
   record.periodSignature = periodSignature(record.periods)
 
   record.dedupeKey =
-    record.assetId || record.serial || record.projectId || record.memo
+    record.assetId || record.serial || record.projectId || record.memo || record.description
       ? dedupeKeyFor(record)
       : null
 

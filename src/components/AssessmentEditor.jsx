@@ -26,8 +26,10 @@ const SECTIONS = [
       ['projectName', 'Project Name', 'text'],
       ['category', 'Category', 'text'],
       ['memo', 'Memo', 'text'],
+      ['description', 'Description', 'text'],
       ['bau', 'BAU', 'text'],
       ['vendorName', 'Vendor Name', 'text'],
+      ['location', 'Location', 'text'],
       ['remarks', 'Remarks', 'text'],
     ],
   },
@@ -71,11 +73,12 @@ function formFrom(record) {
  * import is corrected in place, without re-uploading the workbook), validates
  * through the same PATCH endpoint the register uses and reloads the table.
  */
-export default function AssessmentEditor({ recordId, record: provided = null, columns = [], notify, onClose, onSaved }) {
+export default function AssessmentEditor({ recordId = null, record: provided = null, columns = [], notify, onClose, onSaved }) {
+  const isCreate = !recordId && !provided
   const [record, setRecord] = useState(provided)
   const [form, setForm] = useState(() => (provided ? formFrom(provided) : emptyForm()))
   const [custom, setCustom] = useState(() => ({ ...(provided?.custom || {}) }))
-  const [loading, setLoading] = useState(!provided)
+  const [loading, setLoading] = useState(!provided && Boolean(recordId))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -85,7 +88,7 @@ export default function AssessmentEditor({ recordId, record: provided = null, co
   )
 
   const load = useCallback(async () => {
-    if (provided) return
+    if (provided || !recordId) return
     setLoading(true)
     try {
       const data = await api.get(`/assessments/${recordId}`)
@@ -118,8 +121,13 @@ export default function AssessmentEditor({ recordId, record: provided = null, co
       for (const key of Object.keys(payload)) {
         if (key !== 'custom' && payload[key] === '') payload[key] = null
       }
-      await api.patch(`/assessments/${recordId}`, payload)
-      notify?.('Record updated')
+      if (isCreate) {
+        await api.post('/assessments', payload)
+        notify?.('Budget record created')
+      } else {
+        await api.patch(`/assessments/${recordId}`, payload)
+        notify?.('Record updated')
+      }
       onSaved?.()
     } catch (err) {
       setError(err.message)
@@ -133,9 +141,11 @@ export default function AssessmentEditor({ recordId, record: provided = null, co
       <div className="modal modal-lg">
         <div className="modal-head">
           <div>
-            <h2 className="card-title">Edit record</h2>
+            <h2 className="card-title">{isCreate ? 'Add budget record' : 'Edit record'}</h2>
             <p className="card-subtitle">
-              Budget fields only. Changes are saved to the database and appear in the register and future Excel exports.
+              {isCreate
+                ? 'A new record is written to the database and appears in the register, dashboard and future Excel exports.'
+                : 'Budget fields only. Changes are saved to the database and appear in the register and future Excel exports.'}
             </p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button>
@@ -203,6 +213,14 @@ export default function AssessmentEditor({ recordId, record: provided = null, co
                             <option value="1">Yes</option>
                             <option value="0">No</option>
                           </select>
+                        ) : column.type === 'multiline' ? (
+                          <textarea
+                            className="textarea"
+                            rows={3}
+                            value={custom[column.key] ?? ''}
+                            onChange={setCustomValue(column.key)}
+                            required={column.required}
+                          />
                         ) : (
                           <input
                             className="input"
@@ -222,8 +240,8 @@ export default function AssessmentEditor({ recordId, record: provided = null, co
             </div>
             <div className="modal-actions">
               <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-              <button type="submit" className="btn btn-primary" disabled={busy || !record}>
-                {busy ? 'Saving…' : 'Save changes'}
+              <button type="submit" className="btn btn-primary" disabled={busy || (!isCreate && !record)}>
+                {busy ? 'Saving…' : isCreate ? 'Add record' : 'Save changes'}
               </button>
             </div>
           </form>

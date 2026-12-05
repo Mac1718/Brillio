@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Cable, HardDrive, Laptop, Monitor, Mouse, PcCase, Pencil, Printer, Search, Server, Tablet } from 'lucide-react'
 import { Card, CardHeader, PageHeader, SectionTitle } from '../components/ui'
-import AssessmentEditor from '../components/AssessmentEditor'
+import HardwareEditor from '../components/HardwareEditor'
 import { deviceInventory } from '../lib/analytics'
 import { formatDate } from '../lib/format'
 import { api } from '../lib/api'
@@ -27,33 +27,19 @@ const show = (value) => (value == null || String(value).trim() === '' ? <span cl
  * Hardware Components.
  *
  * A focused register of the fields that IT asset management actually uses.
- * Every row can be edited in place through the same record editor as Budget,
- * so a component that was imported from Excel stays correctable.
+ * Rows are edited through the hardware editor only; budget values belong to
+ * Application Budget and are never shown or written here.
  */
 export default function Hardware({ assets, settings, notify, onChanged }) {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('all')
   const [editing, setEditing] = useState(null)
-  const [columns, setColumns] = useState([])
 
   const inventory = deviceInventory(assets)
   const categories = useMemo(
     () => [...new Set(assets.map((asset) => asset.categoryRaw || asset.category).filter(Boolean))].sort(),
     [assets],
   )
-
-  const loadColumns = useCallback(async () => {
-    try {
-      const data = await api.get('/custom-fields?module=assessments')
-      setColumns(data.items || [])
-    } catch {
-      setColumns([])
-    }
-  }, [])
-
-  useEffect(() => {
-    loadColumns()
-  }, [loadColumns])
 
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -195,10 +181,8 @@ export default function Hardware({ assets, settings, notify, onChanged }) {
       </div>
 
       {editing ? (
-        <AssessmentEditor
+        <HardwareEditor
           record={editing}
-          recordId={editing.id}
-          columns={columns}
           notify={notify}
           onClose={() => setEditing(null)}
           onSaved={() => {

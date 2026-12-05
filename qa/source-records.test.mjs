@@ -15,9 +15,11 @@ const REQUIRED_BUDGET_HEADERS = [
   'Project ID',
   'Proj Name',
   'Category',
-  'Memo/Description',
+  'Memo',
+  'Description',
   'BAU',
   'Vendor Name',
+  'Location',
   'Remarks',
   'Total of Q1-Q4',
   'Total Budget FY',
@@ -84,7 +86,8 @@ test('Budget value formatting uses a hyphen only for missing values', () => {
 
   assert.equal(formatBudgetValue(0, 'sheet', 'INR'), '0')
   assert.equal(formatBudgetValue('0', 'sheet', 'INR'), '0')
-  assert.equal(formatBudgetValue(false, 'sheet', 'INR'), 'false')
+  // Yes/No column type: boolean values render as Yes/No, never as raw true/false.
+  assert.equal(formatBudgetValue(false, 'sheet', 'INR'), 'No')
   assert.equal(isMissingValue(0), false)
   assert.equal(isMissingValue(false), false)
   assert.equal(formatBudgetValue(0, 'period', 'INR'), '₹0')
@@ -164,7 +167,7 @@ test('Budget source table keeps supported and empty columns', async () => {
   const emptyLabels = empty.data.columns.map((column) => column.label)
   for (const label of [
     'Department', 'Cost Type', 'Project ID', 'Project Name', 'Category',
-    'Memo header/Description', 'BAU', 'Vendor Name', 'Remarks',
+    'Memo', 'Description', 'BAU', 'Vendor Name', 'Location', 'Remarks',
     'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
     'PO', 'PO Date', 'PR', 'PR Date', 'Asset ID', 'Serial Number',
   ]) {
@@ -188,7 +191,9 @@ test('Budget source table keeps supported and empty columns', async () => {
         'Cost Type': 'CAPEX',
         'Project ID': 'QA-COLSET-1',
         'Proj Name': 'Budget one',
-        'Memo/Description': 'Quarterly budget',
+        Memo: 'Quarterly memo',
+        Description: 'Quarterly budget',
+        Location: 'Chennai',
         'Q1 26 A': 123.45,
         'Q2 26 A': 10,
         'Q3 26 A': 20,

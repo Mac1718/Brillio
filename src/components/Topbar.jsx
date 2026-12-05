@@ -1,9 +1,16 @@
 import { Menu, Moon, Sun, UploadCloud } from 'lucide-react'
 
-export default function Topbar({ title, dataset, theme, onToggleTheme, onMenu, onUpload, user }) {
+export default function Topbar({ title, dataset, theme, onToggleTheme, onMenu, onUpload, user, collapsed = false }) {
   return (
     <header className="topbar no-print">
-      <button type="button" className="icon-btn lg:hidden" onClick={onMenu} aria-label="Open navigation">
+      <button
+        type="button"
+        className="icon-btn nav-toggle"
+        onClick={onMenu}
+        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        aria-expanded={!collapsed}
+        title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      >
         <Menu size={17} />
       </button>
       <div className="min-w-0 flex-1">

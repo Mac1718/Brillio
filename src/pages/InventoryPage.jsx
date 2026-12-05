@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Columns3, Download, FileSpreadsheet, FileText, Table2, UploadCloud, X } from 'lucide-react'
+import { Columns3, Download, FileSpreadsheet, FileText, Plus, Table2, UploadCloud, X } from 'lucide-react'
 import InventoryTable from '../components/InventoryTable'
 import SourceRecordsTable from '../components/SourceRecordsTable'
 import AssessmentEditor from '../components/AssessmentEditor'
@@ -24,6 +24,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   const [sourceColumns, setSourceColumns] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
   const [editingId, setEditingId] = useState(null)
+  const [creating, setCreating] = useState(false)
   const [columnModal, setColumnModal] = useState(false)
   const [manageModal, setManageModal] = useState(false)
   const [downloadOpen, setDownloadOpen] = useState(false)
@@ -112,8 +113,8 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   return (
     <div className="fade-in">
       <PageHeader
-        title="Budget"
-        description={`Budget register for “${dataset.fileName}” · ${dataset.sheetName}. Standard fields are followed by dynamically detected year-wise quarter columns. Missing values display as “-”.`}
+        title="Application Budget"
+        description={`Application Budget for “${dataset.fileName}” · ${dataset.sheetName}. Memo, Description and Location are separate columns, followed by year-wise quarter columns. Missing values display as “-”.`}
         actions={
           <>
             <div className="inline-flex overflow-hidden rounded-[8px] border" style={{ borderColor: 'var(--border)' }} role="tablist" aria-label="Budget view">
@@ -136,6 +137,9 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
                 Summary
               </button>
             </div>
+            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Plus size={14} /> Add row
+            </button>
             <button type="button" className="btn" onClick={() => setColumnModal(true)}>
               <Columns3 size={14} /> Add column
             </button>
@@ -218,6 +222,19 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
       <p className="mt-3 flex items-center gap-1.5 text-[11px] faint">
         <UploadCloud size={12} /> Source imported {formatDate(dataset.importedAt)} · {dataset.headers.length} columns mapped to {Object.keys(dataset.mapping).length} fields.
       </p>
+
+      {creating ? (
+        <AssessmentEditor
+          key="new-budget-record"
+          columns={columns}
+          notify={notify}
+          onClose={() => setCreating(false)}
+          onSaved={() => {
+            setCreating(false)
+            afterChange()
+          }}
+        />
+      ) : null}
 
       {editingId ? (
         <AssessmentEditor

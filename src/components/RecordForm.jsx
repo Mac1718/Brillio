@@ -201,6 +201,14 @@ export default function RecordForm({ open, mode = 'create', record, columns = []
                           <option value="1">Yes</option>
                           <option value="0">No</option>
                         </select>
+                      ) : column.type === 'multiline' ? (
+                        <textarea
+                          className="textarea"
+                          rows={3}
+                          value={custom[column.key] ?? ''}
+                          onChange={setCustomValue(column.key)}
+                          required={column.required}
+                        />
                       ) : (
                         <input
                           className="input"

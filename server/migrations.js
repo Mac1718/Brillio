@@ -680,6 +680,22 @@ const migrations = [
       }
     },
   },
+  {
+    // Description is a Budget column in its own right: it was previously folded
+    // into Memo, so it gets a stored column of its own. Existing rows keep
+    // their Memo values untouched and Description starts empty.
+    id: '017_budget_description_column',
+    async run() {
+      const addColumn = async (table, column, type) => {
+        try {
+          await exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        } catch (error) {
+          if (!/duplicate column|already exists/i.test(String(error.message))) throw error
+        }
+      }
+      await addColumn('assessments', 'description', 'TEXT')
+    },
+  },
 ]
 
 export async function migrate() {

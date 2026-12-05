@@ -7,7 +7,9 @@ import DownloadColumnsDialog from '../components/DownloadColumnsDialog'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
 import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
 import SamImportPanel from '../components/SamImportPanel'
+import { ManageColumnsDialog } from '../components/CustomColumnDialogs'
 import { api, toQueryString } from '../lib/api'
+import { formatCurrency } from '../lib/format'
 import { useConfirm } from '../components/ConfirmDialog'
 import { useAuth } from '../auth/AuthContext'
 
@@ -42,6 +44,7 @@ const show = (value) => {
 
 const showCustom = (value, column) => {
   if (value == null || String(value).trim() === '') return '-'
+  if (column?.type === 'currency') return formatCurrency(value)
   if (column?.type === 'boolean') {
     const text = String(value).trim().toLowerCase()
     if (['1', 'true', 'yes'].includes(text)) return 'Yes'
@@ -148,6 +151,9 @@ function SoftwareForm({ initial, statuses, columns = [], onClose, onSaved, notif
         </select>
       )
     }
+    if (column.type === 'multiline') {
+      return <textarea className="textarea" rows={3} value={value} onChange={setCustomValue(column.key)} />
+    }
     return <input className="input" value={value} onChange={setCustomValue(column.key)} />
   }
 
@@ -244,7 +250,7 @@ function SoftwareForm({ initial, statuses, columns = [], onClose, onSaved, notif
 }
 
 function CustomColumnForm({ onClose, onSaved, notify }) {
-  const [form, setForm] = useState({ label: '', type: 'text' })
+  const [form, setForm] = useState({ label: '', type: 'text', options: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -257,7 +263,12 @@ function CustomColumnForm({ onClose, onSaved, notify }) {
     setBusy(true)
     setError('')
     try {
-      await api.post('/custom-fields', { module: 'software', label: form.label.trim(), type: form.type })
+      await api.post('/custom-fields', {
+        module: 'software',
+        label: form.label.trim(),
+        type: form.type,
+        options: form.type === 'dropdown' ? form.options : undefined,
+      })
       notify?.(`Column “${form.label.trim()}” added to SAM`)
       onSaved()
     } catch (err) {
@@ -298,11 +309,25 @@ function CustomColumnForm({ onClose, onSaved, notify }) {
                 onChange={(event) => setForm((prev) => ({ ...prev, type: event.target.value }))}
               >
                 <option value="text">Text</option>
+                <option value="multiline">Multiline Text</option>
                 <option value="number">Number</option>
+                <option value="currency">Currency (INR)</option>
                 <option value="date">Date</option>
-                <option value="boolean">Boolean</option>
+                <option value="dropdown">Dropdown</option>
+                <option value="boolean">Yes/No</option>
               </select>
             </label>
+            {form.type === 'dropdown' ? (
+              <label className="field" style={{ gridColumn: '1 / -1' }}>
+                <span className="field-label">Dropdown options (comma or new line separated)</span>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={form.options}
+                  onChange={(event) => setForm((prev) => ({ ...prev, options: event.target.value }))}
+                />
+              </label>
+            ) : null}
           </div>
           {error ? <div className="auth-error">{error}</div> : null}
           <div className="modal-actions">
@@ -325,6 +350,7 @@ export default function Sam({ notify, refreshKey = 0 }) {
   const [expiryTrend, setExpiryTrend] = useState([])
   const [statuses, setStatuses] = useState(STATUSES)
   const [columns, setColumns] = useState([])
+  const [manageColumns, setManageColumns] = useState(false)
   const [columnForm, setColumnForm] = useState(false)
   const [filters, setFilters] = useState({ search: '', softwareStatus: '', sort: 'expiry-asc' })
   const [loading, setLoading] = useState(true)
@@ -518,7 +544,7 @@ export default function Sam({ notify, refreshKey = 0 }) {
               <button type="button" className="btn" onClick={() => downloadTemplate(notify)}>
                 <Download size={15} /> Download Template
               </button>
-              <button type="button" className="btn" onClick={() => setColumnForm(true)}>
+              <button type="button" className="btn" onClick={() => setManageColumns(true)}>
                 <Columns3 size={15} /> Columns
               </button>
               <button type="button" className="btn" onClick={() => setUploading(true)}>
@@ -575,7 +601,13 @@ export default function Sam({ notify, refreshKey = 0 }) {
         <div className="filter-bar">
           <div className="input-group">
             <Search size={14} />
-            <input className="input" placeholder="Search software name or vendor…" value={filters.search} onChange={update('search')} />
+            <input
+              className="input"
+              placeholder="Search by software name or vendor…"
+              value={filters.search}
+              onChange={update('search')}
+              aria-label="Search by software name or vendor"
+            />
           </div>
           <select className="input input-auto" value={filters.softwareStatus} onChange={update('softwareStatus')}>
             <option value="">All statuses</option>
@@ -815,12 +847,13 @@ export default function Sam({ notify, refreshKey = 0 }) {
         viewportSafe
       />
 
-      {columnForm ? (
-        <CustomColumnForm
+      {manageColumns ? (
+        <ManageColumnsDialog
+          columns={columns}
+          module="software"
           notify={notify}
-          onClose={() => setColumnForm(false)}
-          onSaved={() => {
-            setColumnForm(false)
+          onClose={() => setManageColumns(false)}
+          onChanged={() => {
             load()
           }}
         />
