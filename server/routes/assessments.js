@@ -11,14 +11,16 @@ import { classificationFromPoDate, normalizeAssessment } from '../lib/validate.j
 import { findAmbiguousVendor, normalizeVendorName, similarityPercent } from '../lib/vendors.js'
 import { recordDeletion } from '../lib/recycleBin.js'
 import { saveUpload, discardUpload } from '../lib/storedFiles.js'
-import { assessmentFilename, renderAssessmentPdf, renderBudgetRecordPdf, renderBudgetRecordsPdf } from '../lib/recordPdf.js'
+import { assessmentFilename, renderAssessmentPdf, renderBudgetRecordPdf, renderBudgetSheetPdf } from '../lib/recordPdf.js'
 import { classifyCostType } from '../lib/costType.js'
 import { customValuesForRecords, customValuesForRecord, saveCustomValues, listCustomColumns, createCustomColumn } from '../lib/customFields.js'
 import { diffRecords, writeAudit, AUDIT_LABELS } from '../lib/audit.js'
 import { buildPeriodColumns, normalisePeriods, parsePeriodHeader, periodAmount, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
+import { parseLocationText } from '../lib/locations.js'
+import { normalizePlace } from '../lib/geocode.js'
 import { allPeriodColumns, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
 import { ASSET_FIELDS, fieldLabel, normalizeHeader, STANDARD_ASSESSMENT_KEYS } from '../../src/lib/fields.js'
-import { BUDGET_SHEET_COLUMNS, resolveBudgetSourceColumn } from '../../src/lib/budgetSheetColumns.js'
+import { BUDGET_SHEET_COLUMNS, mapsToBudgetField, resolveBudgetSourceColumn } from '../../src/lib/budgetSheetColumns.js'
 
 const router = express.Router()
 router.use(authenticate)
@@ -378,26 +380,62 @@ function buildVendorSummary(analysis, vendors) {
   }
 }
 
-async function ensureVendor(scoped, displayName, userId, now, cache) {
+/**
+ * The vendor a Budget row belongs to. The row's Location is the only place
+ * information the register carries, so a vendor created here starts in that
+ * city; an existing vendor's own city is never overwritten (a valid value is
+ * never replaced, and a vendor with branches keeps the city a person set).
+ */
+async function ensureVendor(scoped, displayName, userId, now, cache, place = null) {
   const key = normalizeVendorName(displayName)
-  if (cache.has(key)) return { vendor: cache.get(key), created: false }
+  const city = String(place?.city || '').trim()
+  const state = String(place?.state || '').trim()
+  const country = String(place?.country || '').trim()
+  if (cache.has(key)) {
+    const cachedVendor = cache.get(key)
+    // A vendor that already exists but has no city yet (for example one seeded
+    // by a previous import or created before Location was captured) gets its
+    // city filled from the record's Location. A populated city is never
+    // overwritten, and empties never replace a real value.
+    if (city && !String(cachedVendor.city || '').trim()) {
+      await scoped.query(
+        `UPDATE vendors SET city = ?, state = ?, country = ?, updated_at = ?
+          WHERE id = ? AND (city IS NULL OR TRIM(city) = '')`,
+        [city, state, country || null, now, cachedVendor.id],
+      )
+      cachedVendor.city = city
+      cachedVendor.state = state
+    }
+    cache.set(key, cachedVendor)
+    return { vendor: cachedVendor, created: false }
+  }
 
   const found = await scoped.query('SELECT id, name, city, state FROM vendors WHERE name_normalized = ?', [key])
   if (found.length) {
-    cache.set(key, found[0])
-    return { vendor: found[0], created: false }
+    const vendor = found[0]
+    if (city && !String(vendor.city || '').trim()) {
+      await scoped.query(
+        `UPDATE vendors SET city = ?, state = ?, country = ?, updated_at = ?
+          WHERE id = ? AND (city IS NULL OR TRIM(city) = '')`,
+        [city, state, country || null, now, vendor.id],
+      )
+      vendor.city = city
+      vendor.state = state
+    }
+    cache.set(key, vendor)
+    return { vendor, created: false }
   }
 
   const id = crypto.randomUUID()
   // ON CONFLICT protects against two uploads racing to create the same vendor.
   await scoped.query(
-    `INSERT INTO vendors (id, name, name_normalized, city, state, created_at, updated_at, created_by)
-     VALUES (?, ?, ?, '', '', ?, ?, ?)
+    `INSERT INTO vendors (id, name, name_normalized, city, state, country, created_at, updated_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (name_normalized) DO NOTHING`,
-    [id, displayName, key, now, now, userId],
+    [id, displayName, key, city, state, country || null, now, now, userId],
   )
   const rows = await scoped.query('SELECT id, name, city, state FROM vendors WHERE name_normalized = ?', [key])
-  const vendor = rows[0] || { id, name: displayName, city: '', state: '' }
+  const vendor = rows[0] || { id, name: displayName, city, state }
   cache.set(key, vendor)
   return { vendor, created: rows[0]?.id === id }
 }
@@ -520,7 +558,7 @@ router.post('/import/commit', requireWrite, upload.single('file'), async (req, r
         const record = row.record
         let vendorId = null
         if (record.vendorName) {
-          const result = await ensureVendor(scoped, record.vendorName, req.user.id, now, vendors)
+          const result = await ensureVendor(scoped, record.vendorName, req.user.id, now, vendors, parseLocationText(record.location))
           vendorId = result.vendor?.id || null
           if (result.created) createdVendors.add(result.vendor.name)
           else if (result.vendor && preExistingKeys.has(normalizeVendorName(result.vendor.name))) {
@@ -714,6 +752,18 @@ const sourceValue = (value) => {
   if (typeof value === 'number' || typeof value === 'boolean') return value
   const text = String(value).trim()
   return text === '' ? null : text
+}
+
+/**
+ * One custom-column value as it should read in a PDF: numbers stay numbers,
+ * currency uses the Indian format and a Yes/No column never shows 1 or 0.
+ */
+function customExportValue(type, value, formatCurrency) {
+  if (value == null || String(value).trim() === '') return ''
+  if (type === 'currency') return formatCurrency(value)
+  if (type === 'boolean') return Number(value) ? 'Yes' : 'No'
+  if (type === 'date') return String(value).slice(0, 10)
+  return String(value)
 }
 
 const sortableNumber = (value) => {
@@ -984,14 +1034,16 @@ router.get('/source', async (req, res, next) => {
       addColumn(displayLabel, `raw|${displayLabel}`, 'sheet')
     }))
 
-    const representedFields = new Set(
-      columns
-        .map((column) => FIELD_KEY_BY_HEADER.get(normalizeHeader(column.label)))
-        .filter(Boolean),
-    )
-    const standardColumns = ASSET_FIELDS.filter((field) => !representedFields.has(field.key))
-      .map((field) => addColumn(field.label, `raw|${field.label}`, 'sheet'))
-      .filter(Boolean)
+    // The Budget sheet always has its supported columns, so a workbook that
+    // does not carry one still gets that (empty) column. Only the canonical
+    // Budget fields are added: catalogue fields the user never uploaded (Asset
+    // ID, Brand, Warranty, RAM…) are never invented here.
+    const fallbackBudgetColumns = []
+    for (const budgetColumn of BUDGET_SHEET_COLUMNS) {
+      if (resolveBudgetSourceColumn(columns, budgetColumn)) continue
+      const column = addColumn(budgetColumn.label, `raw|${budgetColumn.label}`, 'sheet')
+      if (column) fallbackBudgetColumns.push({ column, recordKey: budgetColumn.recordKey })
+    }
 
     const items = rows.map((row, rowIndex) => {
       const item = shape(row)
@@ -1021,11 +1073,10 @@ router.get('/source', async (req, res, next) => {
         })
       }
 
-      standardColumns.forEach((column) => {
-        const fieldKey = FIELD_KEY_BY_HEADER.get(normalizeHeader(column.label))
-        const field = fieldKey ? RECORD_FIELD_BY_KEY[fieldKey] : null
-        values[column.key] = field ? sourceValue(item[field]) : null
-      })
+      for (const { column, recordKey } of fallbackBudgetColumns) {
+        if (!recordKey || values[column.key] !== undefined) continue
+        values[column.key] = sourceValue(item[recordKey])
+      }
 
       for (const column of customColumns) {
         const value = customValues[item.id]?.[column.key]
@@ -1050,7 +1101,17 @@ router.get('/source', async (req, res, next) => {
 
     // Custom and dynamic period columns follow the worksheet and canonical fields.
     for (const column of customColumns) addColumn(column.label, `custom|${column.key}`, 'custom')
-    for (const column of periodColumns) {
+    // A quarter is listed once, under its approved year-wise heading. When an
+    // uploaded sheet carries the same heading, the period column replaces that
+    // sheet entry, so the response and every export hold one column per quarter.
+    const heading = (label) => String(label ?? '').trim().toLowerCase()
+    const periodLabels = new Set(periodColumns.map((column) => heading(column.label)))
+    for (let index = columns.length - 1; index >= 0; index -= 1) {
+      const column = columns[index]
+      if (column.kind === 'sheet' && periodLabels.has(heading(column.label))) columns.splice(index, 1)
+    }
+    const uniquePeriodColumns = periodColumns
+    for (const column of uniquePeriodColumns) {
       columns.push({
         key: `period|${column.key}`,
         label: column.label,
@@ -1099,20 +1160,53 @@ router.get('/source', async (req, res, next) => {
       if (!['xlsx', 'ods', 'pdf'].includes(format)) throw new HttpError(422, 'Choose Excel (.xlsx), OpenDocument (.ods), or PDF (.pdf)')
       if (format === 'pdf' && !sorted.length) throw new HttpError(404, 'No Budget records match the current selection or search')
 
-      const exportColumns = BUDGET_SHEET_COLUMNS.map((budgetColumn) => ({
-        budgetColumn,
-        sourceColumn: resolveBudgetSourceColumn(columns, budgetColumn),
-      }))
-      const dynamicExportColumns = periodColumns.map((periodColumn) => ({
-        key: `period|${periodColumn.key}`,
-        label: periodColumn.label,
-        type: 'currency',
-        periodColumn,
-      }))
-      const headers = [
-        ...exportColumns.map(({ budgetColumn }) => budgetColumn.label),
-        ...dynamicExportColumns.map((column) => column.label),
-      ]
+      // One export plan feeds both Excel and PDF, so the two files can never
+      // disagree: the approved Budget order, then every other column the
+      // uploaded sheet carries, then the user's custom columns, then the
+      // year-wise periods. A heading is written once, so an export cannot
+      // contain duplicate columns, and a column with no value stays blank.
+      const usedExportLabels = new Set()
+      const exportPlan = []
+      const planColumn = (label, key, type, valuesKey) => {
+        const normalized = normalizeHeader(label)
+        if (!normalized || usedExportLabels.has(normalized)) return
+        usedExportLabels.add(normalized)
+        exportPlan.push({ label: String(label), key, type, valuesKey })
+      }
+      const canonicalSourceKeys = new Set()
+      for (const budgetColumn of BUDGET_SHEET_COLUMNS) {
+        const sourceColumn = resolveBudgetSourceColumn(columns, budgetColumn)
+        if (sourceColumn) canonicalSourceKeys.add(sourceColumn.key)
+        planColumn(budgetColumn.label, `budget|${budgetColumn.key}`, budgetColumn.type, sourceColumn?.key || null)
+      }
+      // Uploaded columns the standard headings do not cover. Quarter headers are
+      // represented once by their period column, so they are skipped here.
+      for (const column of columns) {
+        if (column.kind !== 'sheet' || canonicalSourceKeys.has(column.key)) continue
+        if (parsePeriodHeader(column.label) || mapsToBudgetField(column.label)) continue
+        planColumn(column.label, column.key, 'auto', column.key)
+      }
+      for (const column of customColumns) {
+        planColumn(column.label, `custom|${column.key}`, column.type || 'text', `custom|${column.key}`)
+      }
+      for (const periodColumn of uniquePeriodColumns) {
+        planColumn(periodColumn.label, `period|${periodColumn.key}`, 'currency', `period|${periodColumn.key}`)
+      }
+
+      const headers = exportPlan.map((column) => column.label)
+      const valueOf = (item, entry) => (entry.valuesKey ? item.values[entry.valuesKey] : undefined)
+      const excelCell = (entry, value) => {
+        if (value == null || (typeof value === 'string' && !value.trim())) return ''
+        if (entry.type === 'date') return excelDateSerial(value) ?? String(value)
+        if (['number', 'currency', 'percentage'].includes(entry.type)) {
+          const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
+          return Number.isFinite(number) ? number : String(value)
+        }
+        if (entry.type === 'boolean') return Number(value) ? 'Yes' : 'No'
+        if (entry.type === 'auto') return typeof value === 'number' ? value : String(value)
+        return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)
+      }
+
       if (format === 'pdf') {
         const formatCurrency = (value) => {
           if (value == null || String(value).trim() === '') return ''
@@ -1126,67 +1220,45 @@ router.get('/source', async (req, res, next) => {
               }).format(amount)
             : String(value)
         }
-        const records = sorted.map((item) => {
-          const fields = [
-            ...exportColumns.map(({ budgetColumn, sourceColumn }) => ({
-              label: budgetColumn.label,
-              value: budgetColumn.type === 'currency'
-                ? formatCurrency(sourceColumn ? item.values[sourceColumn.key] : '')
-                : sourceColumn ? item.values[sourceColumn.key] ?? '' : '',
-            })),
-            ...dynamicExportColumns.map((column) => ({
-              label: column.label,
-              value: formatCurrency(item.values[column.key]),
-            })),
-          ]
-          return {
-            title: item.projectId || item.assetId || item.name || `Record ${item.id}`,
-            fields,
-            item,
-          }
-        })
-        const buffer = records.length === 1
-          ? await renderBudgetRecordPdf(records[0].fields)
-          : await renderBudgetRecordsPdf(records)
-        const filename = records.length === 1
-          ? `Budget_Record_${safeName(records[0].item.projectId || records[0].item.id)}.pdf`
+        const pdfCell = (entry, value) => {
+          if (value == null || String(value).trim() === '') return '—'
+          if (entry.type === 'currency') return formatCurrency(value)
+          if (entry.type === 'boolean') return Number(value) ? 'Yes' : 'No'
+          if (entry.type === 'date') return String(value).slice(0, 10)
+          return String(value)
+        }
+        const single = sorted.length === 1
+        const buffer = single
+          ? await renderBudgetRecordPdf(
+              exportPlan.map((entry) => ({
+                label: entry.label,
+                value: pdfCell(entry, valueOf(sorted[0], entry)),
+              })),
+            )
+          : await renderBudgetSheetPdf({
+              columns: exportPlan.map((column) => ({ label: column.label })),
+              rows: sorted.map((item) => exportPlan.map((entry) => pdfCell(entry, valueOf(item, entry)))),
+              subtitle: `Application Budget · ${sorted.length} records · generated ${new Date().toISOString().slice(0, 10)}`,
+            })
+        const filename = single
+          ? `Budget_Record_${safeName(sorted[0].projectId || sorted[0].id)}.pdf`
           : `Application_Budget_Data_${new Date().toISOString().slice(0, 10)}.pdf`
         res.set('Content-Type', 'application/pdf')
         res.set('Cache-Control', 'private, no-store')
         res.set('Content-Disposition', `attachment; filename="${filename}"`)
-        res.set('X-Record-Count', String(records.length))
+        res.set('X-Record-Count', String(sorted.length))
         res.set('Content-Length', String(buffer.length))
         return res.send(buffer)
       }
-      const data = sorted.map((item) => [
-        ...exportColumns.map(({ budgetColumn, sourceColumn }) => {
-          const value = sourceColumn ? item.values[sourceColumn.key] : null
-          if (value == null || (typeof value === 'string' && !value.trim())) return ''
-          if (budgetColumn.type === 'date') return excelDateSerial(value) ?? String(value)
-          if (['number', 'currency', 'percentage'].includes(budgetColumn.type)) {
-            const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
-            return Number.isFinite(number) ? number : String(value)
-          }
-          return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)
-        }),
-        ...dynamicExportColumns.map((column) => {
-          const value = item.values[column.key]
-          if (value == null || (typeof value === 'string' && !value.trim())) return ''
-          const number = typeof value === 'number' ? value : Number(String(value).replace(/[₹,]/g, '').trim())
-          return Number.isFinite(number) ? number : String(value)
-        }),
-      ])
+
+      const data = sorted.map((item) => exportPlan.map((entry) => excelCell(entry, valueOf(item, entry))))
       const worksheet = XLSX.utils.aoa_to_sheet([headers, ...data])
-      const exportColumnTypes = [
-        ...BUDGET_SHEET_COLUMNS.map((column) => column.type),
-        ...dynamicExportColumns.map((column) => column.type),
-      ]
-      worksheet['!cols'] = [
-        ...BUDGET_SHEET_COLUMNS.map((column) => ({ wch: Math.max(12, Math.round(column.width / 8)) })),
-        ...dynamicExportColumns.map(() => ({ wch: 14 })),
-      ]
-      for (let column = 0; column < exportColumnTypes.length; column += 1) {
-        const type = exportColumnTypes[column]
+      const widthByKey = new Map(BUDGET_SHEET_COLUMNS.map((column) => [`budget|${column.key}`, column.width]))
+      worksheet['!cols'] = exportPlan.map((entry) => ({
+        wch: Math.min(40, Math.max(12, Math.round((widthByKey.get(entry.key) || 140) / 8))),
+      }))
+      for (let column = 0; column < exportPlan.length; column += 1) {
+        const type = exportPlan[column].type
         if (!['date', 'currency', 'percentage', 'number'].includes(type)) continue
         const numberFormat = type === 'date'
           ? 'yyyy-mm-dd'
@@ -1467,6 +1539,35 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
         updateValues(record, vendor?.id || null, record.dedupeKey, now, existing.id),
       )
       if (periodsOverride !== undefined) await replacePeriods(scoped, existing.id, record.periods, now)
+      // A vendor created from the register stands where its rows stand. When the
+      // last row in that city moves, the vendor moves with it, so the old city
+      // keeps no stray marker. A city a person entered is never overwritten:
+      // only a city that matches the location being left is updated.
+      const newPlace = parseLocationText(record.location)
+      const oldPlace = parseLocationText(before.location)
+      if (vendor?.id && newPlace.city && normalizePlace(newPlace.city) !== normalizePlace(oldPlace.city)) {
+        const vendorRows = await scoped.query('SELECT id, city FROM vendors WHERE id = ?', [vendor.id])
+        const vendorRow = vendorRows[0]
+        if (vendorRow && String(vendorRow.city || '').trim() && normalizePlace(vendorRow.city) === normalizePlace(oldPlace.city)) {
+          const siblings = await scoped.query(
+            `SELECT location FROM assessments
+              WHERE vendor_id = ? AND id <> ? AND location IS NOT NULL AND TRIM(location) <> ''`,
+            [vendor.id, existing.id],
+          )
+          const stillThere = siblings.some(
+            (row) => normalizePlace(parseLocationText(row.location).city) === normalizePlace(oldPlace.city),
+          )
+          if (!stillThere) {
+            await scoped.query('UPDATE vendors SET city = ?, state = ?, country = ?, updated_at = ? WHERE id = ?', [
+              newPlace.city,
+              newPlace.state || '',
+              newPlace.country || null,
+              now,
+              vendor.id,
+            ])
+          }
+        }
+      }
       if (req.body?.custom) {
         const saved = await saveCustomValues(scoped, existing.id, req.body.custom, req.user)
         if (saved.errors.length) throw new HttpError(422, saved.errors[0])

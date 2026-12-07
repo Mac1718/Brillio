@@ -78,7 +78,7 @@ export const ASSET_FIELDS = [
     key: 'location',
     label: 'Location',
     type: 'text',
-    synonyms: ['location', 'site', 'office', 'building', 'floor', 'branch'],
+    synonyms: ['location', 'city', 'site', 'office', 'building', 'floor', 'branch'],
   },
   {
     key: 'status',

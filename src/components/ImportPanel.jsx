@@ -265,6 +265,24 @@ export default function ImportPanel({ onImported, notify }) {
                   ))}
                 </select>
               </label>
+              <label className="field" style={{ minWidth: 230 }}>
+                <span className="field-label">Vendor Name column</span>
+                <select className="input" value={overrides.supplier ?? preview.mapping?.supplier ?? ''} onChange={chooseColumn('supplier')}>
+                  <option value="">Not mapped</option>
+                  {preview.headers.map((header, index) => (
+                    <option key={`vendor-${header}-${index}`} value={index}>{header}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field" style={{ minWidth: 230 }}>
+                <span className="field-label">Location column — city on the globe</span>
+                <select className="input" value={overrides.location ?? preview.mapping?.location ?? ''} onChange={chooseColumn('location')}>
+                  <option value="">Not mapped</option>
+                  {preview.headers.map((header, index) => (
+                    <option key={`location-${header}-${index}`} value={index}>{header}</option>
+                  ))}
+                </select>
+              </label>
               <div className="flex flex-wrap gap-1.5 pb-1">
                 {preview.mappedFields.slice(0, 12).map((field) => (
                   <Badge key={field} tone="neutral">{field}</Badge>
@@ -291,6 +309,8 @@ export default function ImportPanel({ onImported, notify }) {
                   <tr>
                     <th>Row</th>
                     <th>Asset / project</th>
+                    <th>Vendor</th>
+                    <th>Location</th>
                     <th>PO date</th>
                     <th>Cost type</th>
                     <th>Year (PO)</th>
@@ -309,6 +329,8 @@ export default function ImportPanel({ onImported, notify }) {
                           {[row.record.projectId, row.record.department, row.record.category].filter(Boolean).join(' · ') || '—'}
                         </div>
                       </td>
+                      <td>{row.record.vendorName || <span className="faint">—</span>}</td>
+                      <td>{row.record.location || <span className="faint">—</span>}</td>
                       <td className="mono">{row.record.poDate || '—'}</td>
                       <td>
                         {row.record.costBucket === 'CAPEX' || row.record.costBucket === 'OPEX'

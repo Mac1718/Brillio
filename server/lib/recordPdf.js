@@ -246,28 +246,114 @@ export async function renderBudgetRecordPdf(fields) {
   return pdfMake.createPdf(document).getBuffer()
 }
 
-export async function renderBudgetRecordsPdf(records) {
+/**
+ * The Budget register as a printable sheet.
+ *
+ * A4 landscape cannot hold 25+ columns legibly, and a single table would shrink
+ * or overlap them. The columns are therefore split into groups that fit the
+ * page: each group is its own table with a real header row, and pdfmake repeats
+ * that header whenever a group runs onto another page. The Project ID column is
+ * repeated in each later group so a row stays identifiable, and every column of
+ * the sheet is written exactly once — no column is ever dropped.
+ */
+const BUDGET_PDF_COLUMNS_PER_GROUP = 6
+
+const budgetHeaderCell = {
+  fontSize: 6.6,
+  bold: true,
+  color: '#ffffff',
+  fillColor: INK,
+  margin: [3, 3.4, 3, 3.4],
+  lineHeight: 1.1,
+}
+
+const budgetBodyCell = {
+  fontSize: 6.6,
+  color: BODY,
+  margin: [3, 3, 3, 3],
+  lineHeight: 1.12,
+}
+
+export async function renderBudgetSheetPdf({ columns, rows, title = 'Budget Data', subtitle = 'Application Budget · Exported records' }) {
   preparePdf()
-  const content = [
-    { text: 'Budget Data', fontSize: 19, bold: true, color: INK, margin: [0, 0, 0, 5] },
-    { text: 'Application Budget · Exported records', fontSize: 9, color: MUTED, margin: [0, 0, 0, 14] },
-  ]
-  records.forEach((record, index) => {
-    content.push({
-      text: record.title || `Record ${index + 1}`,
-      fontSize: 12,
-      bold: true,
-      color: INK,
-      margin: [0, 10, 0, 6],
-      ...(index ? { pageBreak: 'before' } : {}),
+  if (!columns.length) throw new Error('There are no Budget columns to export')
+
+  const keyIndex = columns.findIndex((column) => /^project id$/i.test(String(column.label).trim()))
+  const groups = []
+  for (let start = 0; start < columns.length; start += BUDGET_PDF_COLUMNS_PER_GROUP) {
+    groups.push({
+      start,
+      indexes: columns.map((_, index) => index).slice(start, start + BUDGET_PDF_COLUMNS_PER_GROUP),
     })
-    content.push(budgetFieldsTable(record.fields))
+  }
+
+  const cellText = (value) => (value == null || String(value).trim() === '' ? '—' : String(value))
+
+  const content = [
+    { text: title, fontSize: 18, bold: true, color: INK, margin: [0, 0, 0, 4] },
+    { text: subtitle, fontSize: 8.5, color: MUTED, margin: [0, 0, 0, 10] },
+  ]
+
+  groups.forEach((group, groupIndex) => {
+    const pinned = groupIndex > 0 && keyIndex >= 0 && !group.indexes.includes(keyIndex) ? [keyIndex] : []
+    const shown = [...pinned, ...group.indexes]
+    const body = [
+      [
+        { text: '#', ...budgetHeaderCell, alignment: 'right' },
+        ...shown.map((index) => ({ text: String(columns[index].label), ...budgetHeaderCell })),
+      ],
+      ...rows.map((row, rowIndex) => [
+        { text: String(rowIndex + 1), ...budgetBodyCell, color: MUTED, alignment: 'right' },
+        ...shown.map((index) => ({ text: cellText(row[index]), ...budgetBodyCell })),
+      ]),
+    ]
+    const from = group.start + 1
+    const to = group.start + group.indexes.length
+    content.push({
+      ...(groupIndex ? { pageBreak: 'before' } : {}),
+      stack: [
+        {
+          text: groups.length > 1
+            ? `Columns ${from}–${to} of ${columns.length}${pinned.length ? ` · ${columns[keyIndex].label} repeated` : ''}`
+            : `${rows.length} record${rows.length === 1 ? '' : 's'}`,
+          fontSize: 7.4,
+          color: MUTED,
+          margin: [0, 4, 0, 5],
+        },
+        {
+          table: {
+            headerRows: 1,
+            widths: ['auto', ...shown.map(() => '*')],
+            body,
+          },
+          layout: {
+            hLineWidth: (rowIndex, node) => (rowIndex === 0 || rowIndex === 1 || rowIndex === node.table.body.length ? 0.5 : 0.2),
+            vLineWidth: () => 0.2,
+            hLineColor: () => LINE,
+            vLineColor: () => LINE,
+            paddingLeft: () => 0,
+            paddingRight: () => 0,
+            paddingTop: () => 0,
+            paddingBottom: () => 0,
+          },
+        },
+      ],
+    })
   })
+
   const document = {
     pageSize: 'A4',
     pageOrientation: 'landscape',
-    pageMargins: [32, 32, 32, 32],
-    defaultStyle: { font: 'Roboto', fontSize: 9, color: BODY },
+    pageMargins: [24, 30, 24, 36],
+    defaultStyle: { font: 'Roboto', fontSize: 6.6, color: BODY },
+    info: { title: `${title} — Application Budget`, author: 'Brillio', subject: 'Budget export', creator: 'Brillio IT Assessment' },
+    footer: (currentPage, pageCount) => ({
+      margin: [24, 10, 24, 0],
+      columns: [
+        { text: 'Brillio · Application Budget', fontSize: 7, color: MUTED },
+        { text: `Page ${currentPage} of ${pageCount}`, fontSize: 7, color: MUTED, alignment: 'right' },
+      ],
+    }),
     content,
   }
   return pdfMake.createPdf(document).getBuffer()

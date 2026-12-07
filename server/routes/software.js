@@ -731,9 +731,6 @@ router.get('/:id/excel', async (req, res, next) => {
       ['licenceType', 'Licence Type', 'text'],
       ['licenceQuantity', 'Licence Quantity', 'number'],
       ['remarks', 'Remarks', 'text'],
-      ['source', 'Source', 'text'],
-      ['createdAt', 'Created At', 'text'],
-      ['updatedAt', 'Last Updated', 'text'],
     ]
     for (const [key, label, type] of standard) {
       if (addHeader(label)) columns.push({ key, label, type })

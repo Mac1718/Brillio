@@ -3,13 +3,73 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Pencil, Search
 import { Badge } from './ui'
 import { api, toQueryString } from '../lib/api'
 import { formatBudgetValue } from '../lib/format'
-import { BUDGET_SHEET_COLUMNS, resolveBudgetSourceColumn } from '../lib/budgetSheetColumns'
+import { BUDGET_SHEET_COLUMNS, mapsToBudgetField, resolveBudgetSourceColumn } from '../lib/budgetSheetColumns'
+import { parsePeriodHeader } from '../lib/periods'
+
+/** Decodes a `period|kind|year|quarter|valueType` column key. */
+function periodFromKey(key) {
+  const [kind, year, quarter, valueType] = String(key).split('|').slice(1)
+  return { kind, year: Number(year), quarter, valueType }
+}
+
+const numericTypes = new Set(['number', 'currency', 'percentage'])
+const inputTypeFor = (type) => (type === 'date' ? 'date' : numericTypes.has(type) ? 'number' : 'text')
+
+/**
+ * One Budget cell. A cell bound to a stored field, a custom column or a
+ * year-wise period can be edited in place: double-click, type, Enter.
+ */
+function SourceCell({ value, column, currency, canEdit, onSave }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const shown = formatBudgetValue(value, column.type, currency)
+
+  const commit = async () => {
+    if (!editing) return
+    setEditing(false)
+    if (String(draft) === String(value ?? '')) return
+    await onSave(draft)
+  }
+
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        className="input inline-edit"
+        type={inputTypeFor(column.type)}
+        step={numericTypes.has(column.type) ? '0.01' : undefined}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') { event.preventDefault(); commit() }
+          else if (event.key === 'Escape') setEditing(false)
+        }}
+      />
+    )
+  }
+
+  return (
+    <span
+      className={`source-value${canEdit ? ' source-editable' : ''}`}
+      title={canEdit ? `${column.label}: double-click to edit` : `${column.label}${shown === '-' ? ' (empty)' : ''}`}
+      onDoubleClick={() => {
+        if (!canEdit) return
+        setDraft(value == null ? '' : String(value))
+        setEditing(true)
+      }}
+    >
+      {shown}
+    </span>
+  )
+}
 
 /**
  * Budget → Records.
  *
- * Renders the standard Budget fields followed by the year-wise periods found
- * in imported records, resolving fields to their stored source values.
+ * Renders the standard Budget fields followed by the user's custom columns and
+ * the year-wise periods found in imported records. A new row is created inline
+ * in this same table, so it appears in the sheet immediately.
  */
 export default function SourceRecordsTable({
   settings,
@@ -23,6 +83,10 @@ export default function SourceRecordsTable({
   onSearchTerm,
   onColumnsChange,
   reloadKey = 0,
+  canEdit = false,
+  creating = false,
+  onCreated,
+  onCancelCreate,
 }) {
   const currency = settings?.currency || 'INR'
   const [state, setState] = useState({ columns: [], items: [], total: 0 })
@@ -33,27 +97,46 @@ export default function SourceRecordsTable({
   const [pageSize, setPageSize] = useState(50)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [draft, setDraft] = useState({})
+  const [draftError, setDraftError] = useState('')
+  const [savingDraft, setSavingDraft] = useState(false)
   const topScrollRef = useRef(null)
   const tableScrollRef = useRef(null)
   const tableRef = useRef(null)
   const [tableWidth, setTableWidth] = useState(0)
-  const displayColumns = useMemo(
-    () => [
-      ...BUDGET_SHEET_COLUMNS.map((column) => ({ ...column, source: resolveBudgetSourceColumn(state.columns, column) })),
+
+  // The canonical Budget columns first, then the columns the user created, then
+  // the year-wise periods — the same order in every surface.
+  const displayColumns = useMemo(() => {
+    const resolved = BUDGET_SHEET_COLUMNS.map((column) => ({
+      ...column,
+      source: resolveBudgetSourceColumn(state.columns, column),
+    }))
+    const usedSourceKeys = new Set(resolved.map((column) => column.source?.key).filter(Boolean))
+    // Every other column the uploaded sheet really carries, in workbook order.
+    // A quarter heading is shown once, as its year-wise period column below.
+    const uploaded = state.columns
+      .filter((column) => column.kind === 'sheet' && !usedSourceKeys.has(column.key) && !parsePeriodHeader(column.label) && !mapsToBudgetField(column.label))
+      .map((column) => ({ ...column, width: 170, source: column }))
+    return [
+      ...resolved,
+      ...uploaded,
       ...state.columns
         .filter((column) => column.kind === 'custom')
         .map((column) => ({
           ...column,
-          type: column.type === 'currency' || column.type === 'boolean' ? column.type : 'text',
+          // The API keys a custom column as `custom|cf_key`; the values API
+          // expects the bare `cf_key`.
+          customKey: String(column.key).replace(/^custom\|/, ''),
+          type: column.type === 'currency' || column.type === 'boolean' || column.type === 'date' ? column.type : 'text',
           width: 170,
           source: column,
         })),
       ...state.columns
         .filter((column) => column.kind === 'period')
         .map((column) => ({ ...column, type: 'currency', width: 145, source: column })),
-    ],
-    [state.columns],
-  )
+    ]
+  }, [state.columns])
 
   useEffect(() => {
     const table = tableRef.current
@@ -70,7 +153,7 @@ export default function SourceRecordsTable({
       observer?.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [displayColumns.length, state.items.length])
+  }, [displayColumns.length, state.items.length, creating])
 
   const syncHorizontalScroll = (source, target) => {
     if (source && target && target.scrollLeft !== source.scrollLeft) {
@@ -88,6 +171,13 @@ export default function SourceRecordsTable({
     onSearchTerm?.(term)
   }, [term, pageSize, sort, onSearchTerm])
 
+  useEffect(() => {
+    if (!creating) return
+    setPage(1)
+    setDraft({})
+    setDraftError('')
+  }, [creating])
+
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -102,9 +192,23 @@ export default function SourceRecordsTable({
       const data = await api.get(`/assessments/source${query}`)
       const columns = data.columns || []
       setState({ columns, items: data.items || [], total: data.total || 0 })
+      const uploadedSourceKeys = new Set(
+        BUDGET_SHEET_COLUMNS.map((column) => resolveBudgetSourceColumn(columns, column)?.key).filter(Boolean),
+      )
       onColumnsChange?.([
         ...BUDGET_SHEET_COLUMNS.map((column) => ({
           key: `budget|${column.key}`,
+          label: column.label,
+          kind: column.type,
+        })),
+        // Uploaded columns outside the standard set are downloadable too.
+        ...columns
+          .filter((column) => column.kind === 'sheet' && !uploadedSourceKeys.has(column.key) && !parsePeriodHeader(column.label) && !mapsToBudgetField(column.label))
+          .map((column) => ({ key: column.key, label: column.label, kind: 'text' })),
+        // Custom columns are downloadable too, so a column the user adds is
+        // never missing from the per-column export dialog.
+        ...columns.filter((column) => column.kind === 'custom').map((column) => ({
+          key: column.key,
           label: column.label,
           kind: column.type,
         })),
@@ -120,6 +224,67 @@ export default function SourceRecordsTable({
   useEffect(() => {
     load()
   }, [load, reloadKey])
+
+  /** Writes one edited cell through the same endpoint the edit form uses. */
+  const saveCell = async (item, column, value) => {
+    const trimmed = value === '' ? null : value
+    try {
+      if (column.recordKey) {
+        await api.patch(`/assessments/${item.id}`, { [column.recordKey]: trimmed })
+      } else if (column.kind === 'custom') {
+        await api.patch(`/assessments/${item.id}`, { custom: { [column.customKey]: value } })
+      } else if (column.kind === 'period') {
+        await api.patch(`/assessments/${item.id}`, { period: { ...periodFromKey(column.key), amount: trimmed } })
+      } else {
+        return
+      }
+      setError('')
+      await load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  /** Builds the stored record from the inline draft row and saves it. */
+  const saveDraft = async () => {
+    const payload = {}
+    const custom = {}
+    const periods = []
+    for (const column of displayColumns) {
+      const raw = draft[column.key]
+      if (column.recordKey) {
+        payload[column.recordKey] = raw === undefined || raw === '' ? null : raw
+      } else if (column.kind === 'custom') {
+        if (raw !== undefined && String(raw).trim() !== '') custom[column.customKey] = raw
+      } else if (column.kind === 'period' && raw !== undefined && String(raw).trim() !== '') {
+        periods.push({ ...periodFromKey(column.key), amount: raw })
+      }
+    }
+
+    if (!['projectId', 'memo', 'description'].some((key) => String(payload[key] ?? '').trim())) {
+      setDraftError('Enter a Project ID, Memo or Description so the new row can be identified.')
+      return
+    }
+    if (!payload.poDate) {
+      setDraftError('Enter a PO Date: it determines the financial year and quarter of the new row.')
+      return
+    }
+    if (Object.keys(custom).length) payload.custom = custom
+    if (periods.length) payload.periods = periods
+
+    setSavingDraft(true)
+    setDraftError('')
+    try {
+      await api.post('/assessments', payload)
+      setDraft({})
+      await load()
+      onCreated?.()
+    } catch (err) {
+      setDraftError(err.message)
+    } finally {
+      setSavingDraft(false)
+    }
+  }
 
   const pages = Math.max(1, Math.ceil(state.total / pageSize))
   const currentPage = Math.min(page, pages)
@@ -211,6 +376,49 @@ export default function SourceRecordsTable({
               </tr>
             </thead>
             <tbody>
+              {creating ? (
+                <tr className="source-draft-row">
+                  <td><span className="faint" aria-hidden="true">•</span></td>
+                  <td className="source-index mono faint">new</td>
+                  {displayColumns.map((column) => {
+                    const editable = Boolean(column.recordKey) || column.kind === 'custom' || column.kind === 'period'
+                    return (
+                      <td key={column.key} style={{ width: column.width, minWidth: column.width, maxWidth: column.width }}>
+                        {editable ? (
+                          <input
+                            className="input inline-edit"
+                            type={inputTypeFor(column.type)}
+                            step={numericTypes.has(column.type) ? '0.01' : undefined}
+                            value={draft[column.key] ?? ''}
+                            placeholder={column.recordKey === 'poDate' ? 'Required' : ''}
+                            aria-label={`New row ${column.label}`}
+                            onChange={(event) => setDraft((prev) => ({ ...prev, [column.key]: event.target.value }))}
+                          />
+                        ) : (
+                          <span className="source-value faint" title="Imported column: it exists only in the uploaded sheet">—</span>
+                        )}
+                      </td>
+                    )
+                  })}
+                  <td className="text-right">
+                    <span className="inline-flex items-center justify-end gap-1">
+                      <button type="button" className="btn btn-sm btn-primary" onClick={saveDraft} disabled={savingDraft}>
+                        {savingDraft ? 'Saving…' : 'Save row'}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={onCancelCreate} disabled={savingDraft}>
+                        Cancel
+                      </button>
+                    </span>
+                  </td>
+                </tr>
+              ) : null}
+              {creating && draftError ? (
+                <tr>
+                  <td colSpan={displayColumns.length + 3} className="px-4 py-2 text-[11.5px]" style={{ color: 'var(--red)' }} role="alert">
+                    {draftError}
+                  </td>
+                </tr>
+              ) : null}
               {state.items.map((item, index) => (
                 <tr key={item.id} className={onSelect ? 'clickable' : undefined} onClick={() => onSelect?.(item.id)}>
                   <td onClick={(event) => event.stopPropagation()}>
@@ -224,14 +432,20 @@ export default function SourceRecordsTable({
                   <td className="source-index mono faint">{startIndex + index + 1}</td>
                   {displayColumns.map((column) => {
                     const value = column.source ? item.values[column.source.key] : null
-                    const shown = formatBudgetValue(value, column.type, currency)
+                    const editable = Boolean(column.recordKey) || column.kind === 'custom' || column.kind === 'period'
                     return (
                       <td
                         key={column.key}
-                        title={shown === '-' ? `${column.label}: empty` : shown}
                         style={{ width: column.width, minWidth: column.width, maxWidth: column.width }}
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        <span className="source-value">{shown}</span>
+                        <SourceCell
+                          value={value}
+                          column={column}
+                          currency={currency}
+                          canEdit={canEdit && editable}
+                          onSave={(next) => saveCell(item, column, next)}
+                        />
                       </td>
                     )
                   })}
@@ -259,12 +473,12 @@ export default function SourceRecordsTable({
                   </td>
                 </tr>
               ))}
-              {!loading && !state.items.length ? (
+              {!loading && !state.items.length && !creating ? (
                 <tr>
                   <td colSpan={displayColumns.length + 3} className="py-10 text-center">
                     <p className="text-[13px] font-medium">{term ? 'No records match this search' : 'No budget records yet'}</p>
                     <p className="mt-1 text-[11.5px] faint">
-                      {term ? 'Clear the search to see every record.' : 'Import a register in Excel Center to populate the supported Budget Sheet columns.'}
+                      {term ? 'Clear the search to see every record.' : 'Add a row here or import a register in Excel Center to populate the supported Budget Sheet columns.'}
                     </p>
                   </td>
                 </tr>

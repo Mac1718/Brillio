@@ -23,6 +23,17 @@ const SPIN_DEGREES_PER_SECOND = 1.05
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
 
+/** ₹ amounts on the location card, in the same Indian format as the register. */
+const inr = (value) => {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return ''
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(number)
+}
+
 let worldPromise = null
 function loadWorld() {
   if (!worldPromise) {
@@ -51,6 +62,7 @@ function rotationDelta(from, to) {
 export default function WorldMap({
   countries = [],
   vendors = [],
+  recordLocations = [],
   selectedCountry = null,
   onSelectCountry,
   onSelectVendor,
@@ -173,36 +185,59 @@ export default function WorldMap({
   // One light point per real vendor coordinate, weighted by how many vendors
   // sit there. Points on the far side of the planet are dropped by the
   // projection, and the ones near the limb fade into the atmosphere.
+  // One light point per real coordinate. Vendor cities and Budget record
+  // locations are merged: a point exists when either one is there, and each
+  // one counts what it actually holds, so a place never shows an invented
+  // number and a location that exists only in the register still appears.
   const vendorPoints = useMemo(() => {
     const groups = new Map()
+    const pointAt = (latitude, longitude, place) => {
+      const key = `${latitude.toFixed(4)},${longitude.toFixed(4)}`
+      const existing = groups.get(key)
+      if (existing) return existing
+      const point = {
+        key,
+        latitude,
+        longitude,
+        countryCode: place?.countryCode || '',
+        country: place?.country || '',
+        city: place?.city || '',
+        vendorCount: 0,
+        activeCount: 0,
+        recordCount: 0,
+        vendors: [],
+        records: [],
+      }
+      groups.set(key, point)
+      return point
+    }
     for (const vendor of vendors) {
       const location = vendor.location
       if (!location) continue
       const latitude = Number(location.latitude)
       const longitude = Number(location.longitude)
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue
-      const key = `${latitude.toFixed(4)},${longitude.toFixed(4)}`
-      const current = groups.get(key)
-      if (current) {
-        current.vendorCount += 1
-        if (vendor.status === 'active') current.activeCount += 1
-        current.vendors.push(vendor)
-      } else {
-        groups.set(key, {
-          key,
-          latitude,
-          longitude,
-          countryCode: location.countryCode || '',
-          country: location.country || vendor.country || '',
-          city: location.city || vendor.city || '',
-          vendorCount: 1,
-          activeCount: vendor.status === 'active' ? 1 : 0,
-          vendors: [vendor],
-        })
+      const point = pointAt(latitude, longitude, location)
+      point.vendorCount += 1
+      if (vendor.status === 'active') point.activeCount += 1
+      point.vendors.push(vendor)
+    }
+    // The Budget register is the source of truth for its own rows, so each
+    // record location is plotted from the coordinates its Location resolved to.
+    for (const place of recordLocations) {
+      const latitude = Number(place.latitude)
+      const longitude = Number(place.longitude)
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue
+      const point = pointAt(latitude, longitude, place)
+      point.recordCount += Number(place.recordCount || 0)
+      for (const record of place.records || []) {
+        if (point.records.length >= 8) break
+        if (point.records.some((entry) => entry.id === record.id)) continue
+        point.records.push(record)
       }
     }
     return [...groups.values()]
-  }, [vendors])
+  }, [vendors, recordLocations])
 
   const projectedPoints = useMemo(() => {
     const center = [-view.rotation[0], -view.rotation[1]]
@@ -213,7 +248,7 @@ export default function WorldMap({
       const xy = projection([point.longitude, point.latitude])
       if (!xy || !Number.isFinite(xy[0]) || !Number.isFinite(xy[1])) continue
       const fade = clamp((Math.PI / 2 - distance) / 0.34, 0, 1)
-      const weight = Math.min(1, Math.sqrt(point.vendorCount) / 3)
+      const weight = Math.min(1, Math.sqrt(Math.max(point.vendorCount, point.recordCount)) / 3)
       visible.push({
         ...point,
         x: xy[0],
@@ -234,7 +269,7 @@ export default function WorldMap({
         (other) =>
           !(box.x + box.w < other.x || box.x > other.x + other.w || box.y + box.h < other.y || box.y > other.y + other.h),
       )
-    const byWeight = [...visible].sort((a, b) => b.vendorCount - a.vendorCount)
+    const byWeight = [...visible].sort((a, b) => (b.vendorCount + b.recordCount) - (a.vendorCount + a.recordCount))
     for (const entry of byWeight) {
       if (!entry.city || entry.fade < 0.45) continue
       const width = entry.city.length * 5.4 + 6
@@ -261,7 +296,10 @@ export default function WorldMap({
   // The index lists every patrolled location, busiest first, so a place can be
   // opened by name instead of by hunting for its dot on the planet.
   const sortedPoints = useMemo(
-    () => [...vendorPoints].sort((a, b) => b.vendorCount - a.vendorCount || (a.city || '').localeCompare(b.city || '')),
+    () =>
+      [...vendorPoints].sort(
+        (a, b) => b.recordCount + b.vendorCount - (a.recordCount + a.vendorCount) || (a.city || '').localeCompare(b.city || ''),
+      ),
     [vendorPoints],
   )
 
@@ -269,7 +307,7 @@ export default function WorldMap({
   // several vendors at one location open a compact list of those records.
   const openPoint = (point) => {
     if (suppressClick.current) return
-    if (point.vendors.length === 1) {
+    if (point.vendors.length === 1 && !point.recordCount) {
       setPointKey(null)
       onSelectVendor?.(point.vendors[0])
       return
@@ -435,7 +473,7 @@ export default function WorldMap({
     holdSpin()
     clearHover()
     if (selectedCountry && point.countryCode !== selectedCountry.code) onSelectCountry?.(null)
-    if (point.vendors.length === 1) {
+    if (point.vendors.length === 1 && !point.recordCount) {
       setPointKey(null)
       onSelectVendor?.(point.vendors[0])
       return
@@ -801,8 +839,10 @@ export default function WorldMap({
                     style={{ opacity: point.fade, animationDelay: `${(index % 7) * 420}ms` }}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${point.city}${point.country ? `, ${point.country}` : ''}: ${point.vendorCount} vendor${
-                      point.vendorCount === 1 ? '' : 's'
+                    aria-label={`${point.city}${point.country ? `, ${point.country}` : ''}: ${
+                      point.recordCount
+                        ? `${point.recordCount} Budget record${point.recordCount === 1 ? '' : 's'}`
+                        : `${point.vendorCount} vendor${point.vendorCount === 1 ? '' : 's'}`
                     }`}
                     onClick={(event) => {
                       event.stopPropagation()
@@ -815,6 +855,11 @@ export default function WorldMap({
                       }
                     }}
                   >
+                    <title>
+                      {`${point.city}${point.country ? `, ${point.country}` : ''}${
+                        point.recordCount ? ` — ${point.recordCount} Budget record${point.recordCount === 1 ? '' : 's'}` : ''
+                      }`}
+                    </title>
                     <circle className="globe-point-hit" r={Math.max(15, point.radius + 10)} />
                     <circle className="globe-point-halo" r={point.radius * 3.6} fill="url(#pointHalo)" />
                     <circle className="globe-point-ring" r={point.radius + 3} />
@@ -837,7 +882,7 @@ export default function WorldMap({
           <div
             className="globe-point-card"
             role="dialog"
-            aria-label={`Vendors in ${activePoint.city}`}
+            aria-label={`Records in ${activePoint.city}`}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
             style={{
@@ -849,7 +894,15 @@ export default function WorldMap({
               <div className="globe-point-card-title">
                 <strong>{activePoint.city}</strong>
                 <span>
-                  {[activePoint.country || activePoint.countryCode, `${activePoint.vendorCount} vendor${activePoint.vendorCount === 1 ? '' : 's'}`]
+                  {[
+                    activePoint.country || activePoint.countryCode,
+                    activePoint.recordCount
+                      ? `${activePoint.recordCount} Budget record${activePoint.recordCount === 1 ? '' : 's'}`
+                      : null,
+                    activePoint.vendorCount
+                      ? `${activePoint.vendorCount} vendor${activePoint.vendorCount === 1 ? '' : 's'}`
+                      : null,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
@@ -858,6 +911,20 @@ export default function WorldMap({
                 <X size={12} />
               </button>
             </div>
+            {activePoint.records.length ? (
+              <ul className="globe-point-card-records">
+                {activePoint.records.slice(0, 6).map((record) => (
+                  <li key={record.id}>
+                    <span className="globe-point-card-name">{record.projectId || record.projectName || 'Budget record'}</span>
+                    <span className="globe-point-card-meta">
+                      {[record.vendorName, record.totalBudgetFy == null ? null : inr(record.totalBudgetFy)]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <div className="globe-point-card-list">
               {activePoint.vendors.slice(0, 6).map((vendor) => (
                 <button
@@ -904,7 +971,7 @@ export default function WorldMap({
         {!geo ? null : vendorPoints.length === 0 ? (
           <div className="globe-empty">
             <Globe2 size={18} />
-            <span>No vendor coordinates recorded yet. Add a city and country to a vendor and its light appears here.</span>
+            <span>No locations recorded yet. A vendor city or a Budget record Location appears here once it resolves to a real place.</span>
           </div>
         ) : null}
 
@@ -935,9 +1002,18 @@ export default function WorldMap({
                   >
                     <span className="globe-locations-text">
                       <span className="globe-locations-name">{point.city || point.country || 'Unknown location'}</span>
-                      <span className="globe-locations-meta">{point.country || point.countryCode}</span>
+                      <span className="globe-locations-meta">
+                        {[
+                          point.country || point.countryCode,
+                          point.recordCount
+                            ? `${point.recordCount} Budget record${point.recordCount === 1 ? '' : 's'}`
+                            : `${point.vendorCount} vendor${point.vendorCount === 1 ? '' : 's'}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
                     </span>
-                    <span className="globe-locations-badge">{point.vendorCount}</span>
+                    <span className="globe-locations-badge">{point.recordCount || point.vendorCount}</span>
                   </button>
                 ))}
               </div>

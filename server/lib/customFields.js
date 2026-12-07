@@ -2,6 +2,8 @@ import crypto from 'node:crypto'
 import { query } from '../db.js'
 import { HttpError } from './http.js'
 import { cleanText, isoDate, parseAssessmentDate, parseNumber } from './validate.js'
+import { normalizeHeader } from '../../src/lib/fields.js'
+import { BUDGET_RESERVED_LABELS } from '../../src/lib/budgetSheetColumns.js'
 
 /**
  * Custom columns are stored as metadata plus typed values, never as SQL
@@ -117,7 +119,19 @@ export async function listCustomColumns(module = 'assessments', { includeInactiv
  * table and in every export, so a label is unique per module. `exceptId` lets an
  * update keep its own label. Deactivated columns are ignored: their values are
  * kept but they can never be shown next to the new column. */
+const RESERVED_LABELS = {
+  assessments: BUDGET_RESERVED_LABELS,
+  software: new Set(
+    ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date'].map(normalizeHeader),
+  ),
+}
+
 async function assertLabelAvailable(module, label, exceptId = '') {
+  // A custom column that reuses a standard heading would render twice in the
+  // sheet and in every export, so the name is refused instead of hidden.
+  if (RESERVED_LABELS[module]?.has(normalizeHeader(label))) {
+    throw new HttpError(422, `“${label}” is already a standard column in this module. Choose a different name.`)
+  }
   const clash = await query(
     'SELECT id FROM custom_columns WHERE module = ? AND is_active = 1 AND id <> ? AND LOWER(label) = LOWER(?)',
     [module, exceptId, label],

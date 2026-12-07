@@ -3,7 +3,7 @@
   "private": true,
   "version": "2.0.0",
   "type": "module",
-  "description": "brillo — IT assessment management application (React + Express + SQL/Postgres)",
+  "description": "brillo \u2014 IT assessment management application (React + Express + SQL/Postgres)",
   "scripts": {
     "dev": "vite",
     "dev:api": "node --watch --env-file-if-exists=.env server/index.js",
@@ -14,7 +14,10 @@
     "build:world-map": "node scripts/build-world-map.mjs",
     "test:api": "node --test qa/api.test.mjs",
     "test:enhancements": "node --test qa/enhancements.test.mjs",
-    "test:storage": "node --test qa/storage.test.mjs"
+    "test:storage": "node --test qa/storage.test.mjs",
+    "test:locations": "node --test qa/budget-locations.test.mjs",
+    "test:export": "node --test qa/export-custom.test.mjs",
+    "test:vendor-mapping": "node --test qa/vendor-mapping.test.mjs"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",

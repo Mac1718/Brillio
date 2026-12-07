@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, Boxes, CalendarClock, Columns3, Download, FileSpreadsheet, FileText, Pencil, Plus, Search, ShieldAlert, Trash2, UploadCloud } from 'lucide-react'
 import BulkBar from '../components/BulkBar'
-import { downloadSoftwareRecords, downloadSoftwareColumns } from '../lib/downloads'
+import { downloadSelectionZip, downloadSoftwareRecords, downloadSoftwareColumns } from '../lib/downloads'
 import DownloadRecordsDialog from '../components/DownloadRecordsDialog'
 import DownloadColumnsDialog from '../components/DownloadColumnsDialog'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'

@@ -10,6 +10,7 @@ import { PageHeader } from '../components/ui'
 import { downloadBudgetColumns, downloadBudgetExcel, downloadBudgetRecord, downloadBudgetSource } from '../lib/downloads'
 import { api } from '../lib/api'
 import { formatCurrency, formatDate } from '../lib/format'
+import { useAuth } from '../auth/AuthContext'
 
 /**
  * Budget (formerly Asset Inventory).
@@ -18,6 +19,7 @@ import { formatCurrency, formatDate } from '../lib/format'
  * columns. Records can be selected for bulk export or downloaded individually.
  */
 export default function InventoryPage({ assets, dataset, settings, onSelect, notify, refreshKey = 0, onChanged }) {
+  const { isAdmin } = useAuth()
   const [view, setView] = useState('records')
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [columns, setColumns] = useState([])
@@ -137,7 +139,11 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
                 Summary
               </button>
             </div>
-            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => { setView('records'); setCreating(true) }}
+            >
               <Plus size={14} /> Add row
             </button>
             <button type="button" className="btn" onClick={() => setColumnModal(true)}>
@@ -210,6 +216,13 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           onEdit={setEditingId}
           onDownloadRecord={setRecordDownload}
           reloadKey={reloadKey}
+          canEdit={isAdmin}
+          creating={creating}
+          onCancelCreate={() => setCreating(false)}
+          onCreated={() => {
+            setCreating(false)
+            afterChange()
+          }}
           onSelect={(id) => {
             const asset = assetById.get(id)
             if (asset) onSelect?.(asset)
@@ -222,19 +235,6 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
       <p className="mt-3 flex items-center gap-1.5 text-[11px] faint">
         <UploadCloud size={12} /> Source imported {formatDate(dataset.importedAt)} · {dataset.headers.length} columns mapped to {Object.keys(dataset.mapping).length} fields.
       </p>
-
-      {creating ? (
-        <AssessmentEditor
-          key="new-budget-record"
-          columns={columns}
-          notify={notify}
-          onClose={() => setCreating(false)}
-          onSaved={() => {
-            setCreating(false)
-            afterChange()
-          }}
-        />
-      ) : null}
 
       {editingId ? (
         <AssessmentEditor

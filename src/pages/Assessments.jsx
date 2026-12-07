@@ -12,7 +12,8 @@ import { useAuth } from '../auth/AuthContext'
 import { assessmentBadgeTone } from '../lib/records'
 import { QUARTERS } from '../lib/quarters'
 import { formatCurrency } from '../lib/format'
-import { STANDARD_COLUMN_COUNT } from '../lib/fields'
+import { STANDARD_COLUMN_COUNT, normalizeHeader } from '../lib/fields'
+import { BUDGET_RESERVED_LABELS } from '../lib/budgetSheetColumns'
 
 const STATUSES = ['Pending', 'In Progress', 'Completed', 'Cancelled']
 const EMPTY_FILTERS = { year: '', quarter: '', costType: '', status: '', vendorId: '', city: '' }
@@ -541,6 +542,12 @@ export default function Assessments({ notify, refreshKey = 0, onChanged, navigat
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [meta, setMeta] = useState({ vendors: [], cities: [], years: [], periodColumns: [] })
   const [columns, setColumns] = useState([])
+  // A custom column whose name repeats a standard heading would render twice in
+  // this table and in the edit form, so it stays in "Manage columns" only.
+  const visibleColumns = useMemo(
+    () => columns.filter((column) => !BUDGET_RESERVED_LABELS.has(normalizeHeader(column.label))),
+    [columns],
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
@@ -857,7 +864,7 @@ export default function Assessments({ notify, refreshKey = 0, onChanged, navigat
                   ))}
                   <th>Status</th>
                   <th>Source</th>
-                  {columns.map((column) => <th key={column.id}>{column.label}</th>)}
+                  {visibleColumns.map((column) => <th key={column.id}>{column.label}</th>)}
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
@@ -993,7 +1000,7 @@ export default function Assessments({ notify, refreshKey = 0, onChanged, navigat
                     })}
                     <td><Badge tone={assessmentBadgeTone(record.assessmentStatus)}>{record.assessmentStatus}</Badge></td>
                     <td className="text-[11.5px] faint">{record.source === 'excel' ? 'Excel' : 'Manual'}</td>
-                    {columns.map((column) => (
+                    {visibleColumns.map((column) => (
                       <td key={column.id}>
                         <EditableCell
                           value={record.custom?.[column.key]}
@@ -1057,7 +1064,7 @@ export default function Assessments({ notify, refreshKey = 0, onChanged, navigat
         <AssessmentForm
           initial={editing}
           vendors={meta.vendors}
-          columns={columns}
+          columns={visibleColumns}
           notify={notify}
           onClose={() => setEditing(null)}
           onSaved={() => {

@@ -3483,6 +3483,30 @@ textarea {
   color: rgba(236, 246, 255, 0.94);
 }
 .globe-point-card-more { padding: 4px 6px 2px; font-size: 10px; color: rgba(158, 190, 220, 0.7); }
+/* Budget rows at one location: the register itself, readable in the card. */
+.globe-point-card-records {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.globe-point-card-records li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.globe-point-card-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: rgba(158, 190, 220, 0.75);
+}
 
 /* Location index: every vendor location listed by name beside the globe, so a
    place is one visible click away instead of a dot to hunt for. */
@@ -3699,6 +3723,15 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A new row is drafted inside the sheet, so it uses the same cells and order
+   as imported rows instead of a separate form. */
+.source-table tr.source-draft-row > td {
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--accent);
+}
+.source-table tr.source-draft-row .inline-edit { min-width: 110px; }
+.source-table .source-editable { cursor: text; }
+.source-table .source-editable:hover { color: var(--accent); }
 
 /* Format-selection popover for individual record download icons. */
 .format-popover-outer {

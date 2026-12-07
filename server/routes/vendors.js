@@ -5,7 +5,7 @@ import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
 import { normalizeVendorName } from '../lib/vendors.js'
 import { normalizePlace } from '../lib/geocode.js'
-import { resolveLocation, resolveLocations } from '../lib/locations.js'
+import { parseLocationText, resolveLocation, resolveLocations } from '../lib/locations.js'
 import { recordDeletion } from '../lib/recycleBin.js'
 import { vendorPdfFilename } from '../lib/vendorPdf.js'
 import { loadVendorPdfBundle } from '../lib/vendorPdfData.js'
@@ -154,6 +154,90 @@ router.get('/', async (req, res, next) => {
       .filter((group) => !group.location)
       .map((group) => ({ city: group.city, state: group.state, country: group.country, vendorCount: group.vendorCount }))
 
+    // Budget records carry their own place, and the register is the source of
+    // truth for them. Each distinct Location is resolved on its own, so the
+    // globe plots the actual records even when their vendor has no city, and a
+    // city that appears only in a Budget row still gets a marker.
+    const recordPlaceRows = await query(
+      `SELECT location, COUNT(*) AS record_count
+         FROM assessments
+        WHERE location IS NOT NULL AND TRIM(location) <> ''
+        GROUP BY location`,
+    )
+    const placeGroups = new Map()
+    for (const row of recordPlaceRows) {
+      const place = parseLocationText(row.location)
+      if (!place.city) continue
+      const signature = `${normalizePlace(place.city)}||${normalizePlace(place.state)}||${String(place.country || '').toLowerCase()}`
+      const current = placeGroups.get(signature)
+      if (current) {
+        current.recordCount += Number(row.record_count || 0)
+        current.texts.push(row.location)
+      } else {
+        placeGroups.set(signature, {
+          ...place,
+          recordCount: Number(row.record_count || 0),
+          texts: [row.location],
+        })
+      }
+    }
+    const locatedPlaces = await resolveLocations([...placeGroups.values()])
+    const budgetCityMap = new Map()
+    const unresolvedBudgetLocations = []
+    for (const group of locatedPlaces) {
+      if (!group.location) {
+        unresolvedBudgetLocations.push({
+          location: group.texts[0],
+          city: group.city,
+          state: group.state,
+          country: group.country,
+          recordCount: group.recordCount,
+        })
+        continue
+      }
+      const placeholders = group.texts.map(() => '?').join(', ')
+      const placeRecords = await query(
+        `SELECT id, project_id, project_name, vendor_name, location, total_budget_fy
+           FROM assessments
+          WHERE location IN (${placeholders})
+          ORDER BY COALESCE(po_date, created_at) DESC
+          LIMIT 8`,
+        group.texts,
+      )
+      const sample = placeRecords.map((record) => ({
+        id: record.id,
+        projectId: record.project_id,
+        projectName: record.project_name,
+        vendorName: record.vendor_name,
+        location: record.location,
+        totalBudgetFy: record.total_budget_fy == null ? null : Number(record.total_budget_fy),
+      }))
+      const current = budgetCityMap.get(group.location.key)
+      if (current) {
+        current.recordCount += group.recordCount
+        const known = new Set(current.records.map((record) => record.id))
+        for (const record of sample) {
+          if (known.has(record.id) || current.records.length >= 20) continue
+          current.records.push(record)
+          known.add(record.id)
+        }
+      } else {
+        budgetCityMap.set(group.location.key, {
+          key: group.location.key,
+          city: group.location.city,
+          state: group.location.state,
+          country: group.location.country || group.country || '',
+          countryCode: group.location.countryCode || '',
+          latitude: group.location.latitude,
+          longitude: group.location.longitude,
+          recordCount: group.recordCount,
+          records: sample,
+        })
+      }
+    }
+    const budgetLocations = [...budgetCityMap.values()].sort((a, b) => b.recordCount - a.recordCount)
+    const budgetRecordCount = budgetLocations.reduce((total, place) => total + place.recordCount, 0)
+
     // Map-scope hierarchy: countries above, then their states/regions, then the
     // resolved cities. Every level is derived from vendor records, no place is
     // hardcoded and no coordinate is invented.
@@ -245,6 +329,8 @@ router.get('/', async (req, res, next) => {
       countries,
       states,
       unresolvedLocations,
+      budgetLocations,
+      unresolvedBudgetLocations,
       categories: categories.map((row) => row.category),
       totals: {
         vendors: allVendors,
@@ -253,6 +339,8 @@ router.get('/', async (req, res, next) => {
         cities: cities.length,
         countries: countries.length,
         states: states.length,
+        budgetLocations: budgetLocations.length,
+        budgetRecords: budgetRecordCount,
         active: activeVendors,
         inactive: Math.max(0, allVendors - activeVendors),
       },

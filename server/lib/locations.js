@@ -3,6 +3,33 @@ import { query } from '../db.js'
 import { normalizePlace, resolveCity } from './geocode.js'
 import { countryAt, countryByCode, countryFromText, resolveGlobalCity } from './world.js'
 
+/**
+ * Split the Budget sheet's single Location cell into the parts the geocoder
+ * needs: "Chennai", "Chennai, Tamil Nadu", "Chennai, Tamil Nadu, India" and
+ * "  chennai ,  tamilnadu " all resolve to the city Chennai. The last part is
+ * treated as the country only when it names one, so a state is never mistaken
+ * for a country and vice versa.
+ */
+export function parseLocationText(raw) {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) return { city: '', state: '', country: '' }
+  const parts = text
+    .split(/\s*[,;|/]\s*|\s{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const city = parts[0] || ''
+  let state = ''
+  let country = ''
+  for (const part of parts.slice(1)) {
+    if (!country && countryFromText(part)) {
+      country = part
+      continue
+    }
+    if (!state) state = part
+  }
+  return { city, state, country }
+}
+
 const shape = (row) =>
   row
     ? {

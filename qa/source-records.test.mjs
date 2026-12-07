@@ -165,13 +165,14 @@ test('Budget source table keeps supported and empty columns', async () => {
   assert.equal(empty.response.status, 200)
   assert.equal(empty.data.total, 0)
   const emptyLabels = empty.data.columns.map((column) => column.label)
-  for (const label of [
-    'Department', 'Cost Type', 'Project ID', 'Project Name', 'Category',
-    'Memo', 'Description', 'BAU', 'Vendor Name', 'Location', 'Remarks',
-    'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
-    'PO', 'PO Date', 'PR', 'PR Date', 'Asset ID', 'Serial Number',
-  ]) {
-    assert.ok(emptyLabels.includes(label), `Expected supported column without records: ${label}`)
+  // The Budget sheet always exposes its supported columns, even before the
+  // first record exists, so the sheet and its downloads keep the same shape.
+  for (const column of BUDGET_SHEET_COLUMNS) {
+    assert.ok(emptyLabels.includes(column.label), `Expected supported Budget column without records: ${column.label}`)
+  }
+  // Catalogue fields nobody uploaded are never invented as spreadsheet columns.
+  for (const invented of ['Asset ID', 'Serial Number', 'Quantity', 'Brand', 'Model', 'Warranty Start', 'Warranty Expiry', 'Storage Capacity', 'RAM', 'Processor', 'Operating System', 'Notes']) {
+    assert.equal(emptyLabels.includes(invented), false, `Unexpected automatically generated column: ${invented}`)
   }
   const emptyExport = await fetch(`${BASE}/api/assessments/source?download=all&format=xlsx`, {
     headers: { Cookie: adminCookie },

@@ -327,6 +327,8 @@ export default function Vendors({ notify }) {
   const [items, setItems] = useState([])
   const [countries, setCountries] = useState([])
   const [unresolved, setUnresolved] = useState([])
+  const [unresolvedBudget, setUnresolvedBudget] = useState([])
+  const [budgetLocations, setBudgetLocations] = useState([])
   const [totals, setTotals] = useState(null)
   const [search, setSearch] = useState('')
   const [selectedCountry, setSelectedCountry] = useState(null)
@@ -365,6 +367,8 @@ export default function Vendors({ notify }) {
       })
       setCountries(data.countries || [])
       setUnresolved(data.unresolvedLocations || [])
+      setUnresolvedBudget(data.unresolvedBudgetLocations || [])
+      setBudgetLocations(data.budgetLocations || [])
       setTotals(data.totals || null)
     } catch (err) {
       setError(vendorErrorMessage(err))
@@ -717,6 +721,7 @@ export default function Vendors({ notify }) {
             <WorldMap
               countries={countries}
               vendors={items}
+              recordLocations={budgetLocations}
               selectedCountry={selectedCountry}
               onSelectCountry={selectCountry}
               onSelectVendor={openVendor}
@@ -750,13 +755,13 @@ export default function Vendors({ notify }) {
             </div>
           </div>
 
-          {unmappedEntries.length ? (
+          {unmappedEntries.length || unresolvedBudget.length ? (
             <div className="unmapped-vendors">
               <div className="unmapped-vendors-head">
                 <span className="inline-flex items-center gap-1.5">
                   <MapPin size={13} /> Unmapped locations
                 </span>
-                <span className="mono faint">{unmappedEntries.length}</span>
+                <span className="mono faint">{unmappedEntries.length + unresolvedBudget.length}</span>
               </div>
               <p className="unmapped-vendors-note">
                 These vendors have no usable coordinates yet, so they are never invented onto the map. Add a city (and country where the name
@@ -774,6 +779,15 @@ export default function Vendors({ notify }) {
                     {entry.name}
                     {entry.city ? ` · ${entry.city}` : ''}
                   </button>
+                ))}
+                {unresolvedBudget.map((entry) => (
+                  <span
+                    key={`budget-${entry.location}`}
+                    className="chip"
+                    title="This Budget Location could not be matched to real coordinates, so it is not plotted."
+                  >
+                    {entry.location} · {entry.recordCount} record{entry.recordCount === 1 ? '' : 's'}
+                  </span>
                 ))}
               </div>
             </div>
