@@ -1,10 +1,10 @@
 import * as XLSX from 'xlsx'
 import { HttpError } from './http.js'
-import { isoDate, parseAssessmentDate } from './validate.js'
+import { isoDate } from './validate.js'
 import { normalizeSoftware } from './software.js'
 
 /**
- * The five standard SAM columns, with the header spellings accepted for each.
+ * Four approved SAM import inputs. Expiry state is calculated from Expire Date.
  * None of them is required: an upload may leave any cell (or a whole column)
  * empty and the row is still imported with the values it does have.
  */
@@ -26,12 +26,6 @@ export const SAM_COLUMNS = [
     label: 'Software Status',
     required: false,
     aliases: ['software status', 'status', 'licence status', 'license status', 'state'],
-  },
-  {
-    key: 'purchasedDate',
-    label: 'Purchase Date',
-    required: false,
-    aliases: ['purchase date', 'purchased date', 'purchase dt', 'purchase', 'procurement date', 'date of purchase'],
   },
   {
     key: 'expiryDate',
@@ -153,18 +147,24 @@ const rawCell = (value) => {
   return value
 }
 
-/** Original cell values keyed by the header text, so nothing imported is lost. */
-function rawRowFor(structure, row) {
-  return Object.fromEntries(
-    structure.headers.map((header, index) => [header, rawCell(row.cells[index])]),
+/** Persist only recognized SAM values, never unrelated workbook fields. */
+function rawRowFor(row, mapping, customColumns) {
+  const values = Object.fromEntries(
+    SAM_COLUMNS
+      .filter((column) => mapping[column.key] !== undefined)
+      .map((column) => [column.label, rawCell(row.cells[mapping[column.key]])]),
   )
+  customColumns.forEach((column) => {
+    values[column.label] = rawCell(row.cells[column.index])
+  })
+  return values
 }
 
 /**
  * Validates every row with the same rules the manual form uses, then flags
  * duplicates both inside the file and against stored records.
  */
-export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) {
+export function analyseSamSheet({ sheets, fileName, existingKeys = new Set(), customColumnDefinitions = [] }) {
   const { sheetName, structure } = findSamSheet(sheets)
   const { headers, mapping, duplicates: duplicateColumns, rows } = structure
 
@@ -184,32 +184,19 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
 
   const mappedIndexes = new Set(Object.values(mapping))
   const duplicateHeaders = new Set(duplicateColumns.map((entry) => entry.column))
-  const extraColumns = headers
-    .map((label, index) => ({ label, index }))
-    .filter(({ label, index }) => {
-      if (!label) return false
-      if (/^Column \d+$/.test(label)) return false
-      if (mappedIndexes.has(index)) return false
-      if (duplicateHeaders.has(label)) return false
-      return true
-    })
-
-  const inferCustomType = (values) => {
-    const filled = values.filter((value) => value != null && String(value).trim() !== '')
-    if (!filled.length) return 'text'
-    if (filled.every((value) => /^-?[\d,]+(\.\d+)?$/.test(String(value).trim()))) return 'number'
-    if (filled.every((value) => /^(true|false|yes|no|y|n|0|1)$/i.test(String(value).trim()))) return 'boolean'
-    if (filled.every((value) => parseAssessmentDate(value))) return 'date'
-    return 'text'
+  const customColumns = []
+  const usedCustomIndexes = new Set()
+  for (const column of customColumnDefinitions) {
+    const index = headers.findIndex((header, candidate) =>
+      !mappedIndexes.has(candidate)
+      && !usedCustomIndexes.has(candidate)
+      && !duplicateHeaders.has(header)
+      && headerKey(header) === headerKey(column.label),
+    )
+    if (index < 0) continue
+    usedCustomIndexes.add(index)
+    customColumns.push({ ...column, index })
   }
-
-  // Any heading outside the five standard SAM columns becomes an optional
-  // custom column, so extra sheet columns are kept instead of being dropped.
-  const customColumns = extraColumns.map((column) => ({
-    label: column.label,
-    index: column.index,
-    type: inferCustomType(rows.map((row) => row.cells[column.index])),
-  }))
 
   const seenInFile = new Set()
   const previewRows = []
@@ -230,7 +217,6 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
     if (!record.name) blanks.push('Software Name')
     if (!record.vendorName) blanks.push('Software Vendor')
     if (!record.softwareStatus) blanks.push('Software Status')
-    if (!record.purchasedDate) blanks.push('Purchase Date')
     if (!record.expiryDate) blanks.push('Expire Date')
     if (blanks.length) warn.push(`Blank: ${blanks.join(', ')} (stored as empty, shown as "-")`)
 
@@ -263,7 +249,7 @@ export function analyseSamSheet({ sheets, fileName, existingKeys = new Set() }) 
         purchasedDate: record.purchasedDate,
         expiryDate: record.expiryDate,
       },
-      raw: rawRowFor(structure, row),
+      raw: rawRowFor(row, mapping, customColumns),
       custom,
       dedupeKey: key,
       valid: !list.length,
@@ -317,11 +303,10 @@ export function buildSamTemplate() {
     ['Software Name', 'No', 'Name of the software or application; blank rows are still imported'],
     ['Software Vendor', 'No', 'Publisher or supplier name'],
     ['Software Status', 'No', 'Free text; Active, Inactive, Suspended or Retired are recognised'],
-    ['Purchase Date', 'No', 'DD-MM-YYYY, YYYY-MM-DD or an Excel date cell'],
     ['Expire Date', 'No', 'DD-MM-YYYY, YYYY-MM-DD or an Excel date cell'],
     [],
     ['No field is mandatory: leave any cell blank and the row is imported with the values it has.'],
-    ['Extra columns beyond these five are imported as optional SAM custom columns.'],
+    ['Only SAM custom columns created before the upload are imported. Other workbook columns are ignored.'],
     ['Header matching ignores case and extra spaces. Existing records are never overwritten.'],
   ])
   guide['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 70 }]

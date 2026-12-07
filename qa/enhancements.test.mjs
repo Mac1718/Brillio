@@ -45,6 +45,7 @@ async function call(pathname, { method = 'GET', body } = {}) {
 async function upload(pathname, buffer, filename) {
   const form = new FormData()
   form.append('file', new Blob([buffer]), filename)
+  if (pathname.startsWith('/api/assessments/import/')) form.append('module', 'assessments')
   const response = await fetch(BASE + pathname, { method: 'POST', headers: { Cookie: cookie }, body: form })
   const text = await response.text()
   return { status: response.status, data: text ? JSON.parse(text) : null }

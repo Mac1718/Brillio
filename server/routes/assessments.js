@@ -30,6 +30,16 @@ const upload = multer({
   limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 },
 })
 
+function validateImportModule(expectedModule) {
+  return (req, res, next) => {
+    const requestedModule = String(req.body?.module || '').trim()
+    if (requestedModule !== expectedModule) {
+      return next(new HttpError(422, `This import endpoint only accepts ${expectedModule} workbooks`))
+    }
+    next()
+  }
+}
+
 const shape = (row) => {
   // Year and quarter are always read back through the PO Date; records that
   // predate the PO Date rule keep their stored values and are flagged.
@@ -478,7 +488,7 @@ function duplicateGate(analysis) {
   }
 }
 
-router.post('/import/preview', requireWrite, upload.single('file'), async (req, res, next) => {
+router.post('/import/preview', requireWrite, upload.single('file'), validateImportModule('assessments'), async (req, res, next) => {
   try {
     fileGate(req)
     const overrides = parseOverrides(req.body?.overrides)
@@ -496,7 +506,7 @@ router.post('/import/preview', requireWrite, upload.single('file'), async (req, 
   }
 })
 
-router.post('/import/commit', requireWrite, upload.single('file'), async (req, res, next) => {
+router.post('/import/commit', requireWrite, upload.single('file'), validateImportModule('assessments'), async (req, res, next) => {
   let stored = null
   try {
     fileGate(req)
@@ -1086,6 +1096,43 @@ router.get('/source', async (req, res, next) => {
         values[`period|${periodKeyOf(period)}`] = period.amount
       }
 
+      // Resolve the fixed Budget quarter fields once for the table and every
+      // export. A year-specific actual period supplies a quarter when the
+      // workbook has no explicit Cost - Qn value; historical period columns
+      // remain available independently below.
+      const standardValues = new Map()
+      for (const budgetColumn of BUDGET_SHEET_COLUMNS) {
+        const sourceColumn = resolveBudgetSourceColumn(columns, budgetColumn)
+        let value = sourceColumn ? values[sourceColumn.key] ?? null : null
+        if (budgetColumn.key === 'memoDescription') {
+          const memo = sourceValue(item.memo)
+          const description = sourceValue(item.description)
+          const combined = [...new Set([memo, description].filter(Boolean))].join(' / ')
+          if (combined) value = combined
+        }
+        if (budgetColumn.quarter && (value == null || String(value).trim() === '')) {
+          const period = (periodValues[item.id] || []).find((entry) =>
+            entry.kind === 'quarter' &&
+            entry.valueType === 'actual' &&
+            entry.year === item.assessmentYear &&
+            entry.quarter === budgetColumn.quarter,
+          )
+          if (period) value = period.amount
+        }
+        standardValues.set(budgetColumn.key, value)
+      }
+      const quarterAmounts = BUDGET_SHEET_COLUMNS
+        .filter((budgetColumn) => budgetColumn.quarter)
+        .map((budgetColumn) => sortableNumber(standardValues.get(budgetColumn.key)))
+        .filter((amount) => amount != null)
+      if (quarterAmounts.length) {
+        standardValues.set('totalQ1Q4', quarterAmounts.reduce((total, amount) => total + amount, 0))
+      }
+      for (const budgetColumn of BUDGET_SHEET_COLUMNS) {
+        const sourceColumn = resolveBudgetSourceColumn(columns, budgetColumn)
+        if (sourceColumn) values[sourceColumn.key] = standardValues.get(budgetColumn.key)
+      }
+
       return {
         id: item.id,
         assetId: item.assetId,
@@ -1238,7 +1285,7 @@ router.get('/source', async (req, res, next) => {
           : await renderBudgetSheetPdf({
               columns: exportPlan.map((column) => ({ label: column.label })),
               rows: sorted.map((item) => exportPlan.map((entry) => pdfCell(entry, valueOf(item, entry)))),
-              subtitle: `Application Budget · ${sorted.length} records · generated ${new Date().toISOString().slice(0, 10)}`,
+              subtitle: `Budget · ${sorted.length} records · generated ${new Date().toISOString().slice(0, 10)}`,
             })
         const filename = single
           ? `Budget_Record_${safeName(sorted[0].projectId || sorted[0].id)}.pdf`
@@ -1400,6 +1447,9 @@ router.post('/', requireWrite, async (req, res, next) => {
       : null
     const now = new Date().toISOString()
     const id = crypto.randomUUID()
+    // Empty Budget rows are valid; give a row without natural identifiers a
+    // unique database key so multiple blank rows can still be created.
+    if (!record.dedupeKey) record.dedupeKey = id
 
     try {
       await tx(async (scoped) => {
@@ -1522,7 +1572,8 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
     })
     if (errors.length) return res.status(422).json({ error: errors[0], errors })
 
-    const clash = await one('SELECT id FROM assessments WHERE dedupe_key = ? AND id <> ?', [record.dedupeKey, existing.id])
+    const dedupeKey = record.dedupeKey || existing.dedupe_key || crypto.randomUUID()
+    const clash = await one('SELECT id FROM assessments WHERE dedupe_key = ? AND id <> ?', [dedupeKey, existing.id])
           if (clash) return res.status(409).json({ error: 'Another assessment already exists for this asset or project with this PO Number, PO Date, vendor and cost type' })
 
     const vendor = record.vendorName
@@ -1536,7 +1587,7 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
       const now = new Date().toISOString()
       await scoped.query(
         UPDATE_SQL,
-        updateValues(record, vendor?.id || null, record.dedupeKey, now, existing.id),
+        updateValues(record, vendor?.id || null, dedupeKey, now, existing.id),
       )
       if (periodsOverride !== undefined) await replacePeriods(scoped, existing.id, record.periods, now)
       // A vendor created from the register stands where its rows stand. When the

@@ -5,9 +5,8 @@ import { api } from '../lib/api'
 /**
  * Hardware edit form.
  *
- * Hardware is maintained as its own register. The form therefore carries asset
- * fields only: no Memo, Description, budget, PO/PR or quarter values are shown
- * or submitted, and the PATCH keeps every budget field the request omits.
+ * Hardware fields are stored in the dedicated Hardware register. Legacy rows
+ * opened from an older assessment import still save through their existing API.
  */
 const SECTIONS = [
   {
@@ -32,13 +31,11 @@ const SECTIONS = [
     ],
   },
   {
-    title: 'Purchase & warranty',
+    title: 'Purchase',
     fields: [
       ['purchaseDate', 'Purchase date', 'date'],
       ['price', 'Purchase price', 'number'],
       ['currentValue', 'Current value', 'number'],
-      ['warrantyStart', 'Warranty start', 'date'],
-      ['warrantyEnd', 'Warranty expiry', 'date'],
     ],
   },
   {
@@ -54,7 +51,7 @@ const SECTIONS = [
 ]
 
 const ALL_KEYS = SECTIONS.flatMap((section) => section.fields.map(([key]) => key))
-const DATE_KEYS = new Set(['purchaseDate', 'warrantyStart', 'warrantyEnd'])
+const DATE_KEYS = new Set(['purchaseDate'])
 
 const formFrom = (record) => {
   const form = {}
@@ -82,8 +79,15 @@ export default function HardwareEditor({ record, notify, onClose, onSaved }) {
       for (const key of Object.keys(payload)) {
         if (payload[key] === '') payload[key] = null
       }
-      await api.patch(`/assessments/${record.id}`, payload)
-      notify?.('Component updated')
+      if (record?.hardwareOnly) {
+        if (record.id) await api.patch(`/hardware/${record.id}`, payload)
+        else await api.post('/hardware', payload)
+      } else if (record?.id) {
+        await api.patch(`/assessments/${record.id}`, payload)
+      } else {
+        await api.post('/hardware', payload)
+      }
+      notify?.(record?.id ? 'Component updated' : 'Component added')
       onSaved?.()
     } catch (err) {
       setError(err.message)
@@ -93,13 +97,13 @@ export default function HardwareEditor({ record, notify, onClose, onSaved }) {
   }
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Edit hardware component">
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={record?.id ? 'Edit hardware component' : 'Add hardware component'}>
       <div className="modal modal-lg">
         <div className="modal-head">
           <div>
-            <h2 className="card-title">Edit component</h2>
+            <h2 className="card-title">{record?.id ? 'Edit component' : 'Add hardware component'}</h2>
             <p className="card-subtitle">
-              Hardware fields only. Budget, project and purchase-order values are managed in Application Budget and are left untouched here.
+              Hardware details are saved in the Hardware register. All fields are optional.
             </p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button>
@@ -137,7 +141,7 @@ export default function HardwareEditor({ record, notify, onClose, onSaved }) {
           </div>
           <div className="modal-actions">
             <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : record?.id ? 'Save changes' : 'Add component'}</button>
           </div>
         </form>
       </div>

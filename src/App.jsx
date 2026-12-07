@@ -8,7 +8,6 @@ import AssetDrawer from './components/AssetDrawer'
 import Overview from './pages/Overview'
 import InventoryPage from './pages/InventoryPage'
 import Hardware from './pages/Hardware'
-import Warranty from './pages/Warranty'
 import Costs from './pages/Costs'
 import Reports from './pages/Reports'
 import Settings from './pages/Settings'
@@ -39,9 +38,8 @@ const TITLES = {
   uploads: 'Uploaded Files',
   assessments: 'Assessment Records',
   analytics: 'Quarterly & Yearly Analytics',
-  inventory: 'Application Budget',
+  inventory: 'Budget',
   hardware: 'Hardware Components',
-  warranty: 'Warranty & Maintenance',
   departments: 'Department Analytics',
   costs: 'Cost & Purchase Analytics',
   reports: 'Reports',
@@ -121,7 +119,7 @@ export default function App() {
       const target = match[1]
       if (target === 'upload') setPage('excel')
       else if (target === 'records') setPage('assessments')
-      else if (['overview', 'capex', 'opex', 'excel', 'audit', 'uploads', 'assessments', 'analytics', 'vendors', 'sam', 'users', 'recycle', 'settings', 'inventory', 'hardware', 'warranty', 'departments', 'costs', 'reports'].includes(target)) setPage(target)
+      else if (['overview', 'capex', 'opex', 'excel', 'audit', 'uploads', 'assessments', 'analytics', 'vendors', 'sam', 'users', 'recycle', 'settings', 'inventory', 'hardware', 'departments', 'costs', 'reports'].includes(target)) setPage(target)
     }
   }, [])
 
@@ -255,7 +253,6 @@ export default function App() {
         </div>
       )
     }
-    if (page === 'warranty') return <Warranty {...pageProps} />
     if (page === 'departments') return <Departments {...pageProps} />
     if (page === 'costs') return <Costs {...pageProps} />
     if (page === 'reports') return <Reports {...pageProps} />
@@ -290,7 +287,7 @@ export default function App() {
             if (desktop) setSidebarCollapsed(!sidebarCollapsed)
             else setMenuOpen(true)
           }}
-          onUpload={isAdmin ? () => navigate('excel') : null}
+          onUpload={isAdmin && page !== 'sam' ? () => navigate('excel') : null}
           user={user}
         />
 
@@ -305,7 +302,7 @@ export default function App() {
         </main>
       </div>
 
-      {selected ? <AssetDrawer asset={selected} settings={settings} onClose={() => setSelected(null)} showMissingValues={page === 'inventory'} /> : null}
+      {selected ? <AssetDrawer asset={selected} settings={settings} onClose={() => setSelected(null)} showMissingValues={page === 'inventory'} hideSupportDetails={page === 'hardware'} /> : null}
       {toast ? (
         <div className="toast" role="status" aria-live="polite">
           <CheckCircle2 size={15} strokeWidth={2.1} />

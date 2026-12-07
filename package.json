@@ -6,7 +6,7 @@
   "description": "brillo \u2014 IT assessment management application (React + Express + SQL/Postgres)",
   "scripts": {
     "dev": "vite",
-    "dev:api": "node --watch --env-file-if-exists=.env server/index.js",
+    "dev:api": "node --env-file-if-exists=.env server/index.js",
     "start": "node --env-file-if-exists=.env server/index.js",
     "migrate": "node --env-file-if-exists=.env server/migrate-cli.js",
     "build": "vite build",

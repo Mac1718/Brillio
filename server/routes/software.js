@@ -71,15 +71,17 @@ const upload = multer({
   limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 },
 })
 
-const shape = (row, now) => {
-  let rawValues = null
-  if (row.raw_row) {
-    try {
-      rawValues = JSON.parse(row.raw_row)
-    } catch {
-      rawValues = null
+function validateImportModule(expectedModule) {
+  return (req, res, next) => {
+    const requestedModule = String(req.body?.module || '').trim()
+    if (requestedModule !== expectedModule) {
+      return next(new HttpError(422, `This import endpoint only accepts ${expectedModule} workbooks`))
     }
+    next()
   }
+}
+
+const shape = (row, now) => {
   return withExpiry(
     {
       id: row.id,
@@ -93,7 +95,6 @@ const shape = (row, now) => {
       softwareStatus: row.software_status,
       remarks: row.remarks,
       source: row.source || 'manual',
-      rawValues,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     },
@@ -155,9 +156,9 @@ router.get('/', async (req, res, next) => {
 
     const search = String(req.query.search || '').trim().toLowerCase()
     if (search) {
-      clauses.push("(LOWER(s.name) LIKE ? OR LOWER(COALESCE(s.vendor_name, '')) LIKE ?)")
       const like = `%${search}%`
-      params.push(like, like)
+      clauses.push("(LOWER(COALESCE(s.name, '')) LIKE ? OR LOWER(COALESCE(s.vendor_name, '')) LIKE ? OR LOWER(COALESCE(s.software_status, '')) LIKE ? OR LOWER(COALESCE(s.expiry_date, '')) LIKE ? OR LOWER(COALESCE(s.licence_type, '')) LIKE ?)")
+      params.push(...Array(5).fill(like))
     }
     if (req.query.softwareStatus) {
       clauses.push("LOWER(COALESCE(s.software_status, '')) = ?")
@@ -264,9 +265,9 @@ router.get('/export', async (req, res, next) => {
     const params = []
     const search = String(req.query.search || '').trim().toLowerCase()
     if (search) {
-      clauses.push("(LOWER(s.name) LIKE ? OR LOWER(COALESCE(s.vendor_name, '')) LIKE ?)")
       const like = `%${search}%`
-      params.push(like, like)
+      clauses.push("(LOWER(COALESCE(s.name, '')) LIKE ? OR LOWER(COALESCE(s.vendor_name, '')) LIKE ? OR LOWER(COALESCE(s.software_status, '')) LIKE ? OR LOWER(COALESCE(s.expiry_date, '')) LIKE ? OR LOWER(COALESCE(s.licence_type, '')) LIKE ?)")
+      params.push(...Array(5).fill(like))
     }
     if (req.query.softwareStatus) {
       clauses.push("LOWER(COALESCE(s.software_status, '')) = ?")
@@ -300,9 +301,8 @@ router.get('/export', async (req, res, next) => {
     const customValues = await customValuesForRecords(items.map((item) => item.id), 'software')
     const allColumns = [
       { key: 'name', label: 'Software Name', type: 'text' },
-      { key: 'vendorName', label: 'Software Vendor', type: 'text' },
-      { key: 'softwareStatus', label: 'Software Status', type: 'text' },
-      { key: 'purchasedDate', label: 'Purchase Date', type: 'date' },
+      { key: 'vendorName', label: 'Vendor', type: 'text' },
+      { key: 'softwareStatus', label: 'Status', type: 'text' },
       { key: 'expiryDate', label: 'Expire Date', type: 'date' },
       ...customColumns.map((column) => ({
         key: `custom|${column.key}`,
@@ -438,13 +438,14 @@ async function existingDedupeKeys() {
   return new Set(rows.map((row) => row.dedupe_key))
 }
 
-router.post('/import/preview', requireAdmin, upload.single('file'), async (req, res, next) => {
+router.post('/import/preview', requireAdmin, upload.single('file'), validateImportModule('software'), async (req, res, next) => {
   try {
     const { file, sheets } = await readUpload(req)
     const analysis = analyseSamSheet({
       sheets,
       fileName: file.originalname,
       existingKeys: await existingDedupeKeys(),
+      customColumnDefinitions: await listCustomColumns('software'),
     })
     const rows = analysis.rows.slice(0, 200)
     res.json({ ...analysis, rows, rowsTruncated: analysis.rows.length > rows.length })
@@ -453,7 +454,7 @@ router.post('/import/preview', requireAdmin, upload.single('file'), async (req, 
   }
 })
 
-router.post('/import/commit', requireAdmin, upload.single('file'), async (req, res, next) => {
+router.post('/import/commit', requireAdmin, upload.single('file'), validateImportModule('software'), async (req, res, next) => {
   let stored = null
   try {
     const { file, sheets } = await readUpload(req)
@@ -461,6 +462,7 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
       sheets,
       fileName: file.originalname,
       existingKeys: await existingDedupeKeys(),
+      customColumnDefinitions: await listCustomColumns('software'),
     })
 
     const importable = analysis.rows.filter((row) => row.valid && !row.duplicate)
@@ -477,22 +479,9 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
     const now = new Date().toISOString()
     const userId = req.user.id
 
-    // Extra sheet columns become optional SAM custom columns. A label that
-    // already exists is reused instead of being created twice.
     const columnByLabel = new Map(
-      (await listCustomColumns('software', { includeInactive: true })).map((column) => [column.label.toLowerCase(), column]),
+      (await listCustomColumns('software')).map((column) => [column.label.toLowerCase(), column]),
     )
-    const createdColumns = []
-    for (const column of analysis.customColumns || []) {
-      if (columnByLabel.has(column.label.toLowerCase())) continue
-      try {
-        const created = await createCustomColumn({ module: 'software', label: column.label, type: column.type }, req.user)
-        columnByLabel.set(column.label.toLowerCase(), created)
-        createdColumns.push(created.label)
-      } catch {
-        // A heading that cannot become a column must not lose the row.
-      }
-    }
 
     await tx(async (db) => {
       for (const row of importable) {
@@ -542,7 +531,7 @@ router.post('/import/commit', requireAdmin, upload.single('file'), async (req, r
         invalid: analysis.summary.invalid,
       },
       statistics: summary,
-      createdColumns,
+      createdColumns: [],
     })
   } catch (error) {
     await discardUpload(stored)
@@ -724,13 +713,9 @@ router.get('/:id/excel', async (req, res, next) => {
     const columns = []
     const standard = [
       ['name', 'Software Name', 'text'],
-      ['vendorName', 'Software Vendor', 'text'],
-      ['softwareStatus', 'Software Status', 'text'],
-      ['purchasedDate', 'Purchase Date', 'date'],
-      ['expiryDate', 'Expiry Date', 'date'],
-      ['licenceType', 'Licence Type', 'text'],
-      ['licenceQuantity', 'Licence Quantity', 'number'],
-      ['remarks', 'Remarks', 'text'],
+      ['vendorName', 'Vendor', 'text'],
+      ['softwareStatus', 'Status', 'text'],
+      ['expiryDate', 'Expire Date', 'date'],
     ]
     for (const [key, label, type] of standard) {
       if (addHeader(label)) columns.push({ key, label, type })

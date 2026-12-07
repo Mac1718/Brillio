@@ -28,13 +28,15 @@ export function isCustomKey(key) {
 }
 
 export function shapeCustomColumn(row) {
+  const module = row.module
   return {
     id: row.id,
-    module: row.module,
+    module,
     key: row.key,
     label: row.label,
     type: row.type,
-    required: Boolean(Number(row.required)),
+    // Budget and SAM fields are all optional, including custom columns.
+    required: ['assessments', 'software'].includes(module) ? false : Boolean(Number(row.required)),
     options: row.options ? JSON.parse(row.options) : [],
     defaultValue: row.default_value,
     position: Number(row.position || 0),
@@ -62,7 +64,12 @@ function normaliseDefinition(input, { existing = null } = {}) {
     if (options.length > 100) throw new HttpError(422, 'A dropdown can hold at most 100 options')
   }
 
-  const required = input?.required === true || input?.required === 'true' || input?.required === 1 ? 1 : 0
+  const module = String(existing?.module || input?.module || 'assessments')
+  const required = ['assessments', 'software'].includes(module)
+    ? 0
+    : input?.required === true || input?.required === 'true' || input?.required === 1
+      ? 1
+      : 0
 
   let defaultValue = null
   if (input?.defaultValue != null && String(input.defaultValue).trim() !== '') {

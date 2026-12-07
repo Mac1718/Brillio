@@ -115,8 +115,8 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   return (
     <div className="fade-in">
       <PageHeader
-        title="Application Budget"
-        description={`Application Budget for “${dataset.fileName}” · ${dataset.sheetName}. Memo, Description and Location are separate columns, followed by year-wise quarter columns. Missing values display as “-”.`}
+        title="Budget"
+        description={`Budget for “${dataset.fileName}” · ${dataset.sheetName}. Standard Budget columns appear first, followed by supported custom fields and year-wise quarter columns. Missing values display as “-”.`}
         actions={
           <>
             <div className="inline-flex overflow-hidden rounded-[8px] border" style={{ borderColor: 'var(--border)' }} role="tablist" aria-label="Budget view">

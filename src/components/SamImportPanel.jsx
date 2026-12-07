@@ -43,6 +43,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
     try {
       const form = new FormData()
       form.append('file', nextFile)
+      form.append('module', 'software')
       setPreview(await api.upload('/software/import/preview', form))
     } catch (err) {
       setPreview(null)
@@ -77,6 +78,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
     try {
       const form = new FormData()
       form.append('file', file)
+      form.append('module', 'software')
       const response = await api.upload('/software/import/commit', form)
       setResult(response)
       notify?.(`Imported ${response.summary.imported} software record${response.summary.imported === 1 ? '' : 's'}`)
@@ -110,8 +112,8 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
           <div>
             <h3>Upload SAM Excel</h3>
             <p className="text-[11.5px] faint">
-              Five standard columns: Software Name, Software Vendor, Software Status, Purchase Date, Expire Date.
-              No field is mandatory — blank cells are imported as they are, and extra columns become custom columns.
+              Import Software Name, Vendor, Status and Expire Date. Expiry indicators are calculated from Expire Date.
+              All fields are optional; unrelated Excel columns are ignored. Existing SAM custom columns can also be mapped.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -205,7 +207,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
               <div className="rounded-[10px] px-3 py-2.5 text-[11.5px]" style={{ background: 'var(--panel-2)', color: 'var(--text-2)' }}>
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">Standard SAM columns · sheet “{preview.sheetName}”</span>
-                  <span className="mono faint">{preview.mappedColumns} of 5 matched</span>
+                  <span className="mono faint">{preview.mappedColumns} of 4 matched</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {preview.detectedColumns.map((column) => (
@@ -221,7 +223,7 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
                 ) : null}
                 {preview.unrecognisedColumns?.length ? (
                   <p className="mt-2">
-                    Extra columns kept as optional custom columns: {preview.unrecognisedColumns.join(', ')}.
+                    Unrelated columns ignored: {preview.unrecognisedColumns.join(', ')}.
                   </p>
                 ) : null}
               </div>
@@ -234,7 +236,6 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
                       <th>Software Name</th>
                       <th>Vendor</th>
                       <th>Status</th>
-                      <th>Purchase Date</th>
                       <th>Expire Date</th>
                       <th>Result</th>
                     </tr>
@@ -246,7 +247,6 @@ export default function SamImportPanel({ onClose, onImported, notify }) {
                         <td className="font-medium">{row.values.name || <span className="faint">-</span>}</td>
                         <td>{row.values.vendorName || '-'}</td>
                         <td>{row.values.softwareStatus || '-'}</td>
-                        <td className="mono">{row.values.purchasedDate || '-'}</td>
                         <td className="mono">{row.values.expiryDate || '-'}</td>
                         <td>
                           {row.duplicate ? (

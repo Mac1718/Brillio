@@ -15,7 +15,7 @@ function ageLabel(date) {
   return `${years.toFixed(1)} years old`
 }
 
-export default function AssetDrawer({ asset, settings, onClose, onExport, showMissingValues = false }) {
+export default function AssetDrawer({ asset, settings, onClose, onExport, showMissingValues = false, hideSupportDetails = false }) {
   useEffect(() => {
     if (!asset) return
     const onKey = (event) => {
@@ -118,7 +118,7 @@ export default function AssetDrawer({ asset, settings, onClose, onExport, showMi
       title: 'Notes',
       rows: [{ label: 'Notes', value: asset.notes }],
     },
-  ]
+  ].filter((group) => !(hideSupportDetails && group.title === 'Warranty & maintenance'))
 
   return (
     <>
@@ -157,7 +157,7 @@ export default function AssetDrawer({ asset, settings, onClose, onExport, showMi
             )
           })}
 
-          {rawRows.length ? (
+          {rawRows.length && !hideSupportDetails ? (
             <details className="mt-2 rounded-[10px] border px-3 py-2.5">
               <summary className="cursor-pointer text-[11.5px] font-medium" style={{ color: 'var(--text-2)' }}>
                 All source columns ({rawRows.length})

@@ -205,8 +205,22 @@ const CITY_ALIASES = {
 
 function capitalPriority(country, candidates) {
   const capital = normalizePlace(country?.capital?.[0])
-  if (!capital) return candidates[0]
-  return candidates.find((place) => normalizePlace(place.name) === capital) || candidates.find((place) => normalizePlace(place.name).startsWith(capital)) || candidates[0]
+  if (!capital) return candidates.length === 1 ? candidates[0] : null
+  const matches = candidates.filter((place) => normalizePlace(place.name) === capital)
+  if (matches.length === 1) return matches[0]
+  if (matches.length > 1) {
+    // Some city directories repeat a country's capital name in several
+    // provinces. Prefer the entry in the state/region with the same name as
+    // the capital instead of trusting source order.
+    const inCapitalRegion = matches.filter((place) =>
+      normalizePlace(stateLookup(place.countryCode).byCode.get(place.stateCode))
+        .replace(/\s+(state|province|region|prefecture)$/i, '') === capital,
+    )
+    if (inCapitalRegion.length === 1) return inCapitalRegion[0]
+  }
+  const prefixMatches = candidates.filter((place) => normalizePlace(place.name).startsWith(capital))
+  if (prefixMatches.length === 1) return prefixMatches[0]
+  return candidates.length === 1 ? candidates[0] : null
 }
 
 /**
@@ -232,17 +246,24 @@ export function resolveGlobalCity(city, state, countryText) {
   }
 
   let resolvedState = String(state || '').trim()
-  if (candidates.length > 1 && resolvedState) {
-    const lookup = stateLookup(candidates[0].countryCode)
-    const stateCode = lookup.byName.get(normalizePlace(resolvedState))
-    if (stateCode) {
-      const inState = candidates.filter((place) => place.stateCode === stateCode)
-      if (inState.length) candidates = inState
-      if (!resolvedState && lookup.byCode.has(stateCode)) resolvedState = lookup.byCode.get(stateCode)
-    }
+  if (resolvedState) {
+    const stateKey = normalizePlace(resolvedState)
+    const inState = candidates.filter((place) => {
+      const lookup = stateLookup(place.countryCode)
+      const stateCode = lookup.byName.get(stateKey)
+      return stateCode && place.stateCode === stateCode
+    })
+    if (!inState.length) return null
+    candidates = inState
+  } else if (!country && new Set(candidates.map((place) => place.countryCode)).size > 1) {
+    // A common city name without enough country/state information is not a
+    // reliable coordinate. Leave it unresolved instead of picking a dataset
+    // ordering or an unrelated capital as a default.
+    return null
   }
 
   const place = candidates.length > 1 ? capitalPriority(country, candidates) : candidates[0]
+  if (!place) return null
   return {
     city: place.name,
     state: resolvedState,

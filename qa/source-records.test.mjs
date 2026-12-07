@@ -13,17 +13,20 @@ const REQUIRED_BUDGET_HEADERS = [
   'Department',
   'Cost Type',
   'Project ID',
-  'Proj Name',
+  'Project Name',
   'Category',
-  'Memo',
-  'Description',
+  'Memo Header / Description',
   'BAU',
   'Vendor Name',
   'Location',
   'Remarks',
+  'Cost - Q1',
+  'Cost - Q2',
+  'Cost - Q3',
+  'Cost - Q4',
   'Total of Q1-Q4',
   'Total Budget FY',
-  'Spend',
+  'Spend FY',
   'Savings',
   'Difference of Total Budget vs Spend',
   'Excess',
@@ -60,10 +63,12 @@ async function request(pathname, { method = 'GET', body, cookie, headers = {} } 
   return { response, data }
 }
 
-async function upload(buffer, filename) {
+async function upload(buffer, filename, endpoint = '/api/assessments/import/commit', module) {
   const form = new FormData()
   form.append('file', new Blob([buffer]), filename)
-  const response = await fetch(`${BASE}/api/assessments/import/commit`, {
+  const targetModule = module || (endpoint.startsWith('/api/software/') ? 'software' : 'assessments')
+  form.append('module', targetModule)
+  const response = await fetch(`${BASE}${endpoint}`, {
     method: 'POST',
     headers: { Cookie: adminCookie },
     body: form,
@@ -95,9 +100,9 @@ test('Budget value formatting uses a hyphen only for missing values', () => {
   assert.equal(formatBudgetValue('Active', 'sheet', 'INR'), 'Active')
 })
 
-test('Budget Sheet standard columns omit the retired fixed quarter fields', () => {
+test('Budget Sheet standard columns include the requested fixed quarter fields', () => {
   assert.deepEqual(BUDGET_SHEET_COLUMNS.map((column) => column.label), REQUIRED_BUDGET_HEADERS)
-  assert.equal(BUDGET_SHEET_COLUMNS.some((column) => /^Cost - Q[1-4]$/.test(column.label)), false)
+  assert.equal(BUDGET_SHEET_COLUMNS.filter((column) => /^Cost - Q[1-4]$/.test(column.label)).length, 4)
   assert.equal(parsePeriodHeader('Total of Q1-Q4'), null)
 })
 
@@ -191,17 +196,19 @@ test('Budget source table keeps supported and empty columns', async () => {
         Department: 'Finance',
         'Cost Type': 'CAPEX',
         'Project ID': 'QA-COLSET-1',
-        'Proj Name': 'Budget one',
-        Memo: 'Quarterly memo',
-        Description: 'Quarterly budget',
-        Location: 'Chennai',
+        'Project Name': 'Budget one',
+        'Memo Header / Description': 'Quarterly budget',
+        'Cost - Q1': 123.45,
+        'Cost - Q2': 10,
+        'Cost - Q3': 20,
+        'Cost - Q4': 30,
         'Q1 26 A': 123.45,
         'Q2 26 A': 10,
         'Q3 26 A': 20,
         'Q4 26 A': 30,
-        'Total of Q1-Q4': 183.45,
+        'Total of Q1-Q4': 999,
         'Total Budget FY': 0,
-        Spend: 25,
+        'Spend FY': 25,
         Savings: 5,
         'Difference of Total Budget vs Spend': 75,
         Excess: 15,
@@ -211,7 +218,7 @@ test('Budget source table keeps supported and empty columns', async () => {
         'PR #': 'PR-1',
         'PR Date': '2026-04-15',
       },
-      { 'Cost Type': 'OPEX', 'Project ID': 'QA-COLSET-2', 'Proj Name': 'Budget two', 'PO Date': '2026-03-16', 'Budget Notes': 'Tail-only value' },
+      { 'Cost Type': 'OPEX', 'Project ID': 'QA-COLSET-2', 'Project Name': 'Budget two', 'PO Date': '2026-03-16', 'Budget Notes': 'Tail-only value' },
     ].map((row) => headers.map((header) => row[header] ?? '')),
   ])
   const imported = await upload(buffer, 'qa-budget-columns.xlsx')
@@ -233,6 +240,17 @@ test('Budget source table keeps supported and empty columns', async () => {
   const notesColumn = listed.data.columns.find((column) => column.label === 'Budget Notes')
   const unusedColumn = listed.data.columns.find((column) => column.label === 'Unused Budget Column')
   const blankRecord = listed.data.items.find((item) => item.projectId === 'QA-COLSET-1')
+  const budgetValue = (key) => {
+    const standard = BUDGET_SHEET_COLUMNS.find((column) => column.key === key)
+    const source = resolveBudgetSourceColumn(listed.data.columns, standard)
+    return blankRecord.values[source.key]
+  }
+  assert.equal(budgetValue('costQ1'), 123.45)
+  assert.equal(budgetValue('costQ2'), 10)
+  assert.equal(budgetValue('costQ3'), 20)
+  assert.equal(budgetValue('costQ4'), 30)
+  assert.equal(budgetValue('totalQ1Q4'), 183.45)
+  assert.equal(budgetValue('memoDescription'), 'Quarterly budget')
   assert.equal(blankRecord.values[notesColumn.key], null)
   assert.equal(blankRecord.values[unusedColumn.key], null)
   assert.equal(listed.data.items.find((item) => item.projectId === 'QA-COLSET-2').values[notesColumn.key], 'Tail-only value')
@@ -266,9 +284,13 @@ test('Budget source table keeps supported and empty columns', async () => {
     for (const header of dynamicHeaders) assert.ok(exportHeaders.includes(header.replace(' 26', "'26")))
     assert.equal(first[exportHeaders.indexOf("Q1'26 A")], 123.45)
     assert.equal(first[exportHeaders.indexOf("Q2'26 A")], 10)
+    assert.equal(first[exportHeaders.indexOf('Cost - Q1')], 123.45)
+    assert.equal(first[exportHeaders.indexOf('Cost - Q2')], 10)
+    assert.equal(first[exportHeaders.indexOf('Cost - Q3')], 20)
+    assert.equal(first[exportHeaders.indexOf('Cost - Q4')], 30)
     assert.equal(first[exportHeaders.indexOf('Total of Q1-Q4')], 183.45)
     assert.equal(first[exportHeaders.indexOf('Total Budget FY')], 0)
-    assert.equal(first[exportHeaders.indexOf('Spend')], 25)
+    assert.equal(first[exportHeaders.indexOf('Spend FY')], 25)
     assert.equal(first[exportHeaders.indexOf('Savings')], 5)
     assert.equal(first[exportHeaders.indexOf('Difference of Total Budget vs Spend')], 75)
     assert.equal(first[exportHeaders.indexOf('Excess')], 15)
@@ -348,4 +370,54 @@ test('Budget source table keeps supported and empty columns', async () => {
   const missingValueBook = XLSX.read(Buffer.from(await missingValueExport.arrayBuffer()), { type: 'buffer' })
   const missingValueRows = XLSX.utils.sheet_to_json(missingValueBook.Sheets[missingValueBook.SheetNames[0]], { header: 1, defval: '' })
   assert.deepEqual(missingValueRows, [['Difference of Total Budget vs Spend'], ['']])
+})
+
+test('Budget and SAM Excel imports remain isolated and reject a mismatched module', async () => {
+  const samBuffer = workbook([
+    ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date'],
+    ['QA-ISOLATION-SAM', 'Isolation Vendor', 'Active', '2026-01-01', '2030-01-01'],
+  ])
+  const wrongSamContext = await upload(samBuffer, 'qa-sam-wrong-context.xlsx', '/api/software/import/commit', 'assessments')
+  assert.equal(wrongSamContext.response.status, 422)
+  const samCommit = await upload(samBuffer, 'qa-sam-isolation.xlsx', '/api/software/import/commit', 'software')
+  assert.equal(samCommit.response.status, 200, JSON.stringify(samCommit.data))
+  assert.equal(samCommit.data.summary.imported, 1)
+
+  const samRows = await request('/api/software?search=QA-ISOLATION-SAM', { cookie: adminCookie })
+  const leakedSamBudget = await request('/api/assessments/source?search=QA-ISOLATION-SAM', { cookie: adminCookie })
+  assert.equal(samRows.data.summary.total, 1)
+  assert.equal(leakedSamBudget.data.total, 0)
+
+  const budgetBuffer = workbook([
+    ['Department', 'Cost Type', 'Project ID', 'Project Name'],
+    ['Engineering', 'OPEX', 'QA-ISOLATION-BUDGET', 'Budget Isolation'],
+  ])
+  const wrongBudgetContext = await upload(budgetBuffer, 'qa-budget-wrong-context.xlsx', '/api/assessments/import/commit', 'software')
+  assert.equal(wrongBudgetContext.response.status, 422)
+  const budgetCommit = await upload(budgetBuffer, 'qa-budget-isolation.xlsx', '/api/assessments/import/commit', 'assessments')
+  assert.equal(budgetCommit.response.status, 201, JSON.stringify(budgetCommit.data))
+  assert.equal(budgetCommit.data.summary.imported, 1)
+
+  const budgetRows = await request('/api/assessments/source?search=QA-ISOLATION-BUDGET', { cookie: adminCookie })
+  const leakedBudgetSam = await request('/api/software?search=QA-ISOLATION-BUDGET', { cookie: adminCookie })
+  assert.equal(budgetRows.data.total, 1)
+  assert.equal(leakedBudgetSam.data.summary.total, 0)
+
+  const blankManualRecord = await request('/api/assessments', {
+    method: 'POST',
+    body: {},
+    cookie: adminCookie,
+  })
+  assert.equal(blankManualRecord.response.status, 201, JSON.stringify(blankManualRecord.data))
+  const persistedBlank = await request(`/api/assessments/${blankManualRecord.data.item.id}`, { cookie: adminCookie })
+  assert.equal(persistedBlank.response.status, 200)
+  assert.equal(persistedBlank.data.item.poDate, null)
+
+  const optionalColumn = await request('/api/custom-fields', {
+    method: 'POST',
+    body: { module: 'assessments', label: 'QA Optional Budget Field', type: 'text', required: true },
+    cookie: adminCookie,
+  })
+  assert.equal(optionalColumn.response.status, 201)
+  assert.equal(optionalColumn.data.item.required, false)
 })

@@ -696,6 +696,79 @@ const migrations = [
       await addColumn('assessments', 'description', 'TEXT')
     },
   },
+  {
+    // Budget and SAM columns, including existing custom columns, are optional.
+    id: '018_budget_sam_optional_columns',
+    sql: "UPDATE custom_columns SET required = 0 WHERE module IN ('assessments', 'software') AND required <> 0;",
+  },
+  {
+    // These headings came from Hardware spreadsheets that were incorrectly
+    // converted into SAM custom columns by older SAM imports. Deactivate only
+    // their SAM metadata: keep custom values and software records intact.
+    id: '019_sam_hardware_column_isolation',
+    sql: `
+      UPDATE custom_columns
+      SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+      WHERE module = 'software'
+        AND LOWER(TRIM(label)) IN (
+          'asset id', 'serial number', 'quantity', 'asset name', 'asset category',
+          'brand', 'model', 'purchase price', 'current value', 'assigned employee',
+          'department', 'location', 'warranty start', 'warranty expiry',
+          'storage capacity', 'storage type', 'ram', 'processor',
+          'operating system', 'supplier', 'last maintenance', 'maintenance cost',
+          'repair status', 'notes', 'sam qa column'
+        );
+    `,
+  },
+  {
+    // A city name can exist in more than one country. Keep distinct resolved
+    // coordinates for each country instead of reusing the first city/state hit.
+    // This table is only a geocoding cache; rebuild it from saved locations after
+    // changing its key so stale coordinates cannot override the source records.
+    id: '020_city_location_country_cache',
+    sql: `
+      DELETE FROM city_locations;
+      DROP INDEX IF EXISTS city_locations_unique;
+      CREATE UNIQUE INDEX IF NOT EXISTS city_locations_country_unique
+        ON city_locations (city_key, state_key, country_code);
+    `,
+  },
+  {
+    id: '021_hardware_assets_register',
+    sql: `
+      CREATE TABLE IF NOT EXISTS hardware_assets (
+        id TEXT PRIMARY KEY,
+        asset_id TEXT,
+        serial TEXT,
+        name TEXT,
+        category TEXT,
+        brand TEXT,
+        model TEXT,
+        quantity REAL,
+        employee TEXT,
+        department TEXT,
+        location TEXT,
+        asset_status TEXT,
+        purchase_date TEXT,
+        price REAL,
+        current_value REAL,
+        warranty_start TEXT,
+        warranty_end TEXT,
+        storage TEXT,
+        storage_type TEXT,
+        ram TEXT,
+        processor TEXT,
+        os TEXT,
+        notes TEXT,
+        source TEXT NOT NULL DEFAULT 'manual',
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS hardware_assets_name ON hardware_assets (name);
+      CREATE INDEX IF NOT EXISTS hardware_assets_serial ON hardware_assets (serial);
+    `,
+  },
 ]
 
 export async function migrate() {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowRight, FileSpreadsheet, ShieldCheck, UploadCloud } from 'lucide-react'
+import { FileSpreadsheet, ShieldCheck, UploadCloud } from 'lucide-react'
 import KpiGrid from '../components/KpiGrid'
 import { Card, CardHeader, LinkAction, MissingNotice, PageHeader, SectionTitle, Segmented } from '../components/ui'
 import { useAuth } from '../auth/AuthContext'
@@ -13,7 +13,6 @@ import {
   hasField,
   purchaseTrend,
   topAssets,
-  warrantyStats,
 } from '../lib/analytics'
 import { downloadTemplate } from '../lib/exporter'
 import { formatCurrency, formatDate } from '../lib/format'
@@ -24,7 +23,6 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
   if (!dataset) return <Onboarding navigate={navigate} settings={settings} />
 
   const categories = categoryDistribution(assets)
-  const warranty = warrantyStats(assets, settings.warrantyAlertDays)
   const allocation = allocationSummary(assets, dataset)
   const trend = purchaseTrend(assets, granularity)
   const brands = brandDistribution(assets)
@@ -161,42 +159,6 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
           </Card>
         </div>
 
-        <Card>
-          <CardHeader title="Warranty &amp; Support" subtitle="Coverage and maintenance exposure" />
-          <div className="space-y-3 p-5">
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { label: 'Active', value: warranty.active, color: 'var(--green)' },
-                { label: 'Expiring', value: warranty.expiring, color: 'var(--amber)' },
-                { label: 'Expired', value: warranty.expired, color: 'var(--red)' },
-                { label: 'No date', value: warranty.unknown, color: 'var(--text-3)' },
-              ].map((item) => (
-                <div key={item.label} className="rounded-[10px] border px-3 py-2" style={{ background: 'var(--panel-2)' }}>
-                  <div className="text-[10px] uppercase tracking-[0.08em] faint">{item.label}</div>
-                  <div className="mono mt-0.5 text-[17px] font-semibold" style={{ color: item.color }}>
-                    {item.value}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {deptCost.length ? (
-              <div>
-                <div className="mb-1 text-[11.5px] font-medium uppercase tracking-[0.05em] faint">Top Department Spend</div>
-                {deptCost.slice(0, 3).map((row) => (
-                  <div key={row.name} className="flex items-center justify-between border-b py-1.5 text-[11.5px] last:border-0">
-                    <span className="truncate" style={{ color: 'var(--text-2)' }}>
-                      {row.name}
-                    </span>
-                    <span className="mono">{formatCurrency(row.value, settings.currency)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <button type="button" className="btn btn-sm w-full" onClick={() => navigate('warranty')}>
-              <ShieldCheck size={13} /> Open warranty tracker <ArrowRight size={12} />
-            </button>
-          </div>
-        </Card>
       </div>
     </div>
   )
@@ -207,7 +169,7 @@ function Onboarding({ navigate, settings }) {
   const steps = [
     { title: '1 · Upload', text: 'Drag in any Excel asset register. Worksheets and headers are detected for you.' },
     { title: '2 · Verify', text: 'Preview the data and confirm the auto-mapped columns. Adjust anything that looks off.' },
-    { title: '3 · Analyse', text: 'KPIs, charts, warranty alerts and reports are generated from your rows — nothing is hardcoded.' },
+    { title: '3 · Analyse', text: 'KPIs, charts, and reports are generated from your saved records.' },
   ]
   return (
     <div className="fade-in">
@@ -270,7 +232,7 @@ function Onboarding({ navigate, settings }) {
                 ['KPI summary', 'Assets, device mix, value, status'],
                 ['Distribution charts', 'Category, department, brand, allocation'],
                 ['Financial analysis', 'Purchase trend, cost by category and department'],
-                ['Warranty tracker', 'Active, expiring, expired coverage'],
+                ['Hardware inventory', 'Components, assignment, status and specifications'],
                 ['Budget', 'Search, filters, sorting, Excel export'],
                 ['Reports', 'Summary workbook and printable output'],
               ].map(([title, sub]) => (

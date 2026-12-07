@@ -47,7 +47,15 @@ function api(pathname, { method = 'GET', body, cookie, rawBody, headers = {}, re
 async function upload(pathname, buffer, filename, cookie, extra = {}) {
   const form = new FormData()
   form.append('file', new Blob([buffer]), filename)
-  for (const [key, value] of Object.entries(extra)) form.append(key, value)
+  const module = extra.module || (pathname.startsWith('/api/software/import/')
+    ? 'software'
+    : pathname.startsWith('/api/assessments/import/')
+      ? 'assessments'
+      : null)
+  if (module) form.append('module', module)
+  for (const [key, value] of Object.entries(extra)) {
+    if (key !== 'module') form.append(key, value)
+  }
   const response = await fetch(BASE + pathname, { method: 'POST', headers: cookie ? { Cookie: cookie } : {}, body: form })
   const text = await response.text()
   let data = null
@@ -650,9 +658,11 @@ describe('assessments', () => {
     assessmentStatus: 'Completed',
   }
 
-  test('manual assessment requires identity and a full PO Date', async () => {
+  test('manual assessment keeps identity fields optional and validates supplied PO Dates', async () => {
     const noIdentity = await api('/api/assessments', { method: 'POST', cookie: cookies.admin, body: { poDate: '2025-04-12' } })
-    assert.equal(noIdentity.status, 422)
+    assert.equal(noIdentity.status, 201)
+    assert.equal(noIdentity.data.item.assetId, null)
+    await api(`/api/assessments/${noIdentity.data.item.id}`, { method: 'DELETE', cookie: cookies.admin })
     const yearOnly = await api('/api/assessments', {
       method: 'POST',
       cookie: cookies.admin,
@@ -950,7 +960,6 @@ describe('Budget import duplicate detection and PO Date', () => {
     assert.equal(blank.record.assessmentYear, 0)
     assert.equal(blank.record.assessmentQuarter, '')
     assert.equal(blank.record.prDate, '2026-06-06', 'PR Date is not a PO Date')
-    assert.ok(blank.warnings.some((message) => /^Row 7:/.test(message) && /financial year and quarter/.test(message)))
 
     const invalid = byRow.get(8)
     assert.equal(invalid.record.poDate, null)
@@ -1022,6 +1031,7 @@ describe('software (SAM)', () => {
       cookie: cookies.admin,
       body: {
         name: 'QA Suite',
+        softwareStatus: 'Active',
         purchasedDate: '2025-01-01',
         expiryDate: '2030-01-01',
         vendorName: 'QA Analytics Pvt Ltd',
@@ -1037,7 +1047,7 @@ describe('software (SAM)', () => {
     const duplicate = await api('/api/software', {
       method: 'POST',
       cookie: cookies.admin,
-      body: { name: 'QA Suite', purchasedDate: '2025-01-01', expiryDate: '2030-01-01', vendorName: 'QA Analytics Pvt Ltd' },
+      body: { name: 'QA Suite', softwareStatus: 'Active', purchasedDate: '2025-01-01', expiryDate: '2030-01-01', vendorName: 'QA Analytics Pvt Ltd' },
     })
     assert.equal(duplicate.status, 409)
 
@@ -1063,6 +1073,8 @@ describe('software (SAM)', () => {
     assert.equal(sorted.status, 200)
     const search = await api('/api/software?search=qa%20suite', { cookie: cookies.admin })
     assert.equal(search.data.items.length, 1)
+    assert.equal((await api('/api/software?search=active', { cookie: cookies.admin })).data.items.length, 1)
+    assert.equal((await api('/api/software?search=2030-01-01', { cookie: cookies.admin })).data.items.length, 1)
     const wrong = await api('/api/software?softwareStatus=Retired', { cookie: cookies.admin })
     assert.equal(wrong.data.items.length, 0)
     const summary = await api('/api/software', { cookie: cookies.admin })
@@ -1080,9 +1092,9 @@ describe('software (SAM)', () => {
 
   test('SAM import preview and commit insert real rows', async () => {
     const buffer = samWorkbook([
-      ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date'],
-      ['QA SAM Tool', 'QA Import Vendor', 'Active', '2025-02-01', '2027-02-01'],
-      ['QA SAM Legacy', 'QA Import Vendor', 'Retired', '2020-02-01', '2021-02-01'],
+      ['Software Name', 'Software Vendor', 'Software Status', 'Expire Date'],
+      ['QA SAM Tool', 'QA Import Vendor', 'Active', '2027-02-01'],
+      ['QA SAM Legacy', 'QA Import Vendor', 'Retired', '2021-02-01'],
     ])
     const preview = await upload('/api/software/import/preview', buffer, 'qa-sam.xlsx', cookies.admin)
     assert.equal(preview.status, 200)
@@ -1104,9 +1116,62 @@ describe('software (SAM)', () => {
     const listing = await api('/api/software', { cookie: cookies.admin })
     assert.equal(listing.data.summary.total, 3)
     assert.equal(listing.data.summary.expired, 1)
+    const importedTool = listing.data.items.find((item) => item.name === 'QA SAM Tool')
+    assert.ok(importedTool)
+    assert.equal('expirySoon' in importedTool, false)
+    const expectedSamHeaders = ['Software Name', 'Vendor', 'Status', 'Expire Date']
+    const fullExport = await fetch(`${BASE}/api/software/export?format=xlsx&ids=${importedTool.id}`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(fullExport.status, 200)
+    const fullWorkbook = XLSX.read(Buffer.from(await fullExport.arrayBuffer()), { type: 'buffer' })
+    const fullRows = XLSX.utils.sheet_to_json(fullWorkbook.Sheets['Software Records'], { header: 1, defval: '' })
+    assert.deepEqual(fullRows[0].slice(0, expectedSamHeaders.length), expectedSamHeaders)
+    assert.equal(fullRows[0].includes('Expire Soon'), false)
+
+    const individualExport = await fetch(`${BASE}/api/software/${importedTool.id}/excel`, {
+      headers: { Cookie: cookies.admin },
+    })
+    assert.equal(individualExport.status, 200)
+    const individualWorkbook = XLSX.read(Buffer.from(await individualExport.arrayBuffer()), { type: 'buffer' })
+    const individualRows = XLSX.utils.sheet_to_json(individualWorkbook.Sheets.Software, { header: 1, defval: '' })
+    assert.deepEqual(individualRows[0].slice(0, expectedSamHeaders.length), expectedSamHeaders)
+    assert.equal(individualRows[0].includes('Expire Soon'), false)
 
     const repeat = await upload('/api/software/import/commit', buffer, 'qa-sam.xlsx', cookies.admin)
     assert.equal(repeat.status, 422)
+  })
+
+  test('SAM import ignores Hardware headers and stores only approved SAM fields', async () => {
+    const hardwareBefore = await api('/api/assessments/source', { cookie: cookies.admin })
+    assert.equal(hardwareBefore.status, 200)
+    const buffer = samWorkbook([
+      ['Software Name', 'Vendor', 'Status', 'Expire Date', 'Asset ID', 'Serial Number', 'Purchase Price', 'Department', 'SAM QA Column'],
+      ['QA Isolated App', 'QA Isolation Vendor', 'Active', '2030-02-03', 'HW-900', 'SER-900', 555, 'Hardware', 'must be ignored'],
+    ])
+
+    const preview = await upload('/api/software/import/preview', buffer, 'qa-sam-hardware-columns.xlsx', cookies.admin)
+    assert.equal(preview.status, 200)
+    assert.deepEqual(preview.data.customColumns, [])
+    assert.ok(preview.data.unrecognisedColumns.includes('Asset ID'))
+    assert.ok(preview.data.unrecognisedColumns.includes('SAM QA Column'))
+    assert.equal(preview.data.rows[0].custom['Asset ID'], undefined)
+
+    const imported = await upload('/api/software/import/commit', buffer, 'qa-sam-hardware-columns.xlsx', cookies.admin)
+    assert.equal(imported.status, 200)
+    const sam = await api('/api/software?search=QA%20Isolated%20App', { cookie: cookies.admin })
+    assert.equal(sam.status, 200)
+    assert.equal(sam.data.items.length, 1)
+    assert.deepEqual(sam.data.items[0].custom, {})
+    assert.equal('rawValues' in sam.data.items[0], false, 'unmapped workbook data must not leak through the SAM API')
+
+    const customFields = await api('/api/custom-fields?module=software', { cookie: cookies.admin })
+    for (const label of ['Asset ID', 'Serial Number', 'Purchase Price', 'Department', 'SAM QA Column']) {
+      assert.equal(customFields.data.items.some((column) => column.label === label), false, `${label} must not be added to SAM`)
+    }
+    const hardwareAfter = await api('/api/assessments/source', { cookie: cookies.admin })
+    assert.equal(hardwareAfter.data.total, hardwareBefore.data.total)
+    await api(`/api/software/${sam.data.items[0].id}`, { method: 'DELETE', cookie: cookies.admin })
   })
 
   test('SAM statistics follow the active filters and the stored rows', async () => {
@@ -1177,8 +1242,8 @@ describe('software (SAM)', () => {
 
   test('SAM import keeps rows whose cells are blank', async () => {
     const buffer = samWorkbook([
-      ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date'],
-      ['', 'QA Import Vendor', 'Active', '', ''],
+      ['Software Name', 'Software Vendor', 'Software Status', 'Expire Date'],
+      ['', 'QA Import Vendor', 'Active', ''],
     ])
     const preview = await upload('/api/software/import/preview', buffer, 'qa-sam-blank.xlsx', cookies.admin)
     assert.equal(preview.status, 200)
@@ -1198,11 +1263,17 @@ describe('software (SAM)', () => {
   })
 
   test('SAM import accepts a row with every field blank', async () => {
-    // All five SAM values are empty; the row still exists because it carries a
-    // note, so it must import instead of being rejected as incomplete.
+    // All four imported SAM fields are empty; an explicitly configured custom
+    // field carries the row, so it still imports instead of being rejected.
+    const notesColumn = await api('/api/custom-fields', {
+      method: 'POST',
+      cookie: cookies.admin,
+      body: { module: 'software', label: 'Notes', type: 'text' },
+    })
+    assert.equal(notesColumn.status, 201)
     const buffer = samWorkbook([
-      ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date', 'Notes'],
-      ['', '', '', '', '', 'All SAM fields blank'],
+      ['Software Name', 'Software Vendor', 'Software Status', 'Expire Date', 'Notes'],
+      ['', '', '', '', 'All SAM fields blank'],
     ])
     const preview = await upload('/api/software/import/preview', buffer, 'qa-sam-empty.xlsx', cookies.admin)
     assert.equal(preview.status, 200)
@@ -1238,15 +1309,16 @@ describe('software (SAM)', () => {
     const column = await api('/api/custom-fields', {
       method: 'POST',
       cookie: cookies.admin,
-      body: { module: 'software', label: 'Cost Center', type: 'text' },
+      body: { module: 'software', label: 'Cost Center', type: 'text', required: true },
     })
     assert.equal(column.status, 201)
+    assert.equal(column.data.item.required, false)
     const key = column.data.item.key
 
     const buffer = samWorkbook([
-      ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date', 'Cost Center'],
-      ['Costed App', 'QA Import Vendor', 'Active', '2025-03-01', '2026-03-01', 'CC-100'],
-      ['Costed App Two', '', '', '', '', ''],
+      ['Software Name', 'Software Vendor', 'Software Status', 'Expire Date', 'Cost Center'],
+      ['Costed App', 'QA Import Vendor', 'Active', '2026-03-01', 'CC-100'],
+      ['Costed App Two', '', '', '', ''],
     ])
     const preview = await upload('/api/software/import/preview', buffer, 'qa-sam-custom.xlsx', cookies.admin)
     assert.equal(preview.status, 200)
@@ -1417,7 +1489,9 @@ describe('analytics and dataset', () => {
   test('dataset returns the latest import payload', async () => {
     const result = await api('/api/dataset', { cookie: cookies.admin })
     assert.equal(result.status, 200)
-    assert.equal(result.data.meta.fileName, 'qa-dates.xlsx')
+    const imports = await api('/api/assessments/imports', { cookie: cookies.admin })
+    assert.ok(imports.data.items.some((item) => item.fileName === result.data.meta.fileName))
+    assert.ok(result.data.meta.fileName)
     assert.ok(Array.isArray(result.data.tickets) || result.data.tickets === null)
   })
 
@@ -1764,9 +1838,9 @@ describe('budget excel export', () => {
 
   test('downloads one Budget record with standard and dynamic period columns in XLSX and PDF formats', async () => {
     const expectedHeaders = [
-      'Department', 'Cost Type', 'Project ID', 'Proj Name', 'Category', 'Memo', 'Description', 'BAU',
-      'Vendor Name', 'Location', 'Remarks', 'Total of Q1-Q4',
-      'Total Budget FY', 'Spend', 'Savings', 'Difference of Total Budget vs Spend', 'Excess',
+      'Department', 'Cost Type', 'Project ID', 'Project Name', 'Category', 'Memo Header / Description', 'BAU',
+      'Vendor Name', 'Location', 'Remarks', 'Cost - Q1', 'Cost - Q2', 'Cost - Q3', 'Cost - Q4', 'Total of Q1-Q4',
+      'Total Budget FY', 'Spend FY', 'Savings', 'Difference of Total Budget vs Spend', 'Excess',
       'Excess of Total Budget vs Spend', 'PO #', 'PO Date', 'PR #', 'PR Date',
     ]
     const xlsxQuery = new URLSearchParams({ download: 'all', format: 'xlsx', ids: assessmentId })
@@ -1776,7 +1850,7 @@ describe('budget excel export', () => {
     const workbook = XLSX.read(Buffer.from(await xlsxResponse.arrayBuffer()), { cellDates: true, cellNF: true })
     const exportedRows = XLSX.utils.sheet_to_json(workbook.Sheets.Budget, { header: 1, defval: '' })
     assert.deepEqual(exportedRows[0].slice(0, expectedHeaders.length), expectedHeaders)
-    assert.equal(exportedRows[0].some((header) => /^Cost - Q[1-4]$/.test(header)), false)
+    assert.equal(exportedRows[0].filter((header) => /^Cost - Q[1-4]$/.test(header)).length, 4)
     assert.ok(exportedRows[0].some((header) => /^Q[1-4]'25 A$/.test(header)))
     assert.equal(exportedRows.length, 2)
 

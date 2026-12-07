@@ -25,6 +25,7 @@ import financialRoutes from './routes/financial.js'
 import customFieldRoutes from './routes/customFields.js'
 import auditRoutes from './routes/audit.js'
 import filesRoutes from './routes/files.js'
+import hardwareRoutes from './routes/hardware.js'
 import { cleanupExpired } from './lib/recycleBin.js'
 import { checkStorage } from './lib/storage.js'
 
@@ -143,6 +144,7 @@ app.use('/api/financial', financialRoutes)
 app.use('/api/custom-fields', customFieldRoutes)
 app.use('/api/audit', auditRoutes)
 app.use('/api/files', filesRoutes)
+app.use('/api/hardware', hardwareRoutes)
 
 app.use('/api', (req, res) => {
   res.status(404).json({ error: `No API route for ${req.method} ${req.originalUrl}` })

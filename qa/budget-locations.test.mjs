@@ -52,6 +52,7 @@ function workbook(rows) {
 async function upload(rows, endpoint = '/api/assessments/import/commit', overrides = null) {
   const form = new FormData()
   form.append('file', new Blob([workbook(rows)]), 'budget-locations.xlsx')
+  if (endpoint.startsWith('/api/assessments/import/')) form.append('module', 'assessments')
   if (overrides) form.append('overrides', JSON.stringify(overrides))
   const response = await fetch(`${BASE}${endpoint}`, {
     method: 'POST',
@@ -183,6 +184,55 @@ test('an uploaded Vendor and Location reach the preview, the database, the sheet
   const exportedRow = exportedRows[1]
   assert.equal(exportedRow[headers.indexOf('Vendor Name')], 'ABC')
   assert.equal(exportedRow[headers.indexOf('Location')], 'Chennai')
+
+  const pdf = await download('/api/assessments/source?download=all&format=pdf')
+  assert.equal(pdf.response.status, 200)
+  assert.match(pdf.response.headers.get('content-type'), /application\/pdf/)
+})
+
+test('manual Budget locations persist, aggregate by place and follow edits', async () => {
+  const baseline = placeByCity(await map(), 'Chennai')?.recordCount || 0
+  const first = await request('/api/assessments', {
+    method: 'POST',
+    body: { projectId: 'PRJ-MANUAL-CHENNAI', projectName: 'Chennai work', vendorName: 'Shared Location Vendor', location: 'Chennai' },
+  })
+  const second = await request('/api/assessments', {
+    method: 'POST',
+    body: { projectId: 'PRJ-MANUAL-BENGALURU', projectName: 'Bengaluru work', vendorName: 'Shared Location Vendor', location: 'Bengaluru' },
+  })
+  const third = await request('/api/assessments', {
+    method: 'POST',
+    body: { projectId: 'PRJ-MANUAL-CHENNAI-2', projectName: 'Second Chennai vendor', vendorName: 'Another Chennai Vendor', location: 'Chennai, Tamil Nadu, India' },
+  })
+  for (const response of [first, second, third]) assert.equal(response.response.status, 201, JSON.stringify(response.data))
+
+  let payload = await map()
+  let chennai = placeByCity(payload, 'Chennai')
+  assert.equal(chennai.recordCount, baseline + 2)
+  assert.equal(payload.budgetLocations.filter((place) => place.city === 'Chennai').length, 1, 'one city marker represents every matching record')
+  assert.deepEqual(
+    new Set(chennai.records.filter((record) => record.projectId?.startsWith('PRJ-MANUAL-')).map((record) => record.vendorName)),
+    new Set(['Shared Location Vendor', 'Another Chennai Vendor']),
+  )
+  assert.equal(placeByCity(payload, 'Bengaluru').recordCount, 1)
+
+  const edited = await request(`/api/assessments/${second.data.item.id}`, {
+    method: 'PATCH',
+    body: { location: 'Pune' },
+  })
+  assert.equal(edited.response.status, 200)
+  payload = await map()
+  assert.equal(placeByCity(payload, 'Bengaluru'), undefined)
+  assert.equal(placeByCity(payload, 'Pune').recordCount, 1)
+
+  // A fresh API read after the update reflects the same saved database state.
+  assert.equal(placeByCity(await map(), 'Pune').recordCount, 1)
+  for (const id of [first.data.item.id, second.data.item.id, third.data.item.id]) {
+    const deleted = await request(`/api/assessments/${id}`, { method: 'DELETE' })
+    assert.equal(deleted.response.status, 200)
+  }
+  assert.equal(placeByCity(await map(), 'Chennai')?.recordCount || 0, baseline)
+  assert.equal(placeByCity(await map(), 'Pune'), undefined)
 })
 
 test('editing the Location moves the record and its marker', async () => {
@@ -259,4 +309,52 @@ test('a City column is read as the Location when no Location column is present',
   const coimbatore = placeByCity(await map(), 'Coimbatore')
   assert.ok(coimbatore, 'Coimbatore must resolve from a City-only sheet')
   assert.equal(coimbatore.state, 'Tamil Nadu')
+})
+
+test('the India city directory resolves major Budget locations to real coordinates', async () => {
+  const cities = [
+    ['PRJ-GEO-MUMBAI', 'Mumbai', 19.07283, 72.88261],
+    ['PRJ-GEO-HYDERABAD', 'Hyderabad', 17.38405, 78.45636],
+    ['PRJ-GEO-DELHI', 'Delhi', 28.65195, 77.23149],
+    ['PRJ-GEO-PUNE', 'Pune', 18.51957, 73.85535],
+    ['PRJ-GEO-KOLKATA', 'Kolkata', 22.56263, 88.36304],
+  ]
+  const committed = await upload([
+    HEADERS,
+    ...cities.map(([projectId, city]) => ['Operations', 'OPEX', projectId, city, '', city, '2025-07-01', 100]),
+  ])
+  assert.equal(committed.response.status, 201, JSON.stringify(committed.data))
+  const payload = await map()
+  for (const [, city, latitude, longitude] of cities) {
+    const place = placeByCity(payload, city)
+    assert.ok(place, `${city} should appear on the map`)
+    assert.equal(place.countryCode, 'IN')
+    assert.ok(Math.abs(place.latitude - latitude) < 0.05, `${city} latitude should come from the India city dataset`)
+    assert.ok(Math.abs(place.longitude - longitude) < 0.05, `${city} longitude should come from the India city dataset`)
+  }
+})
+
+test('international locations use country information and do not share the wrong city cache', async () => {
+  const committed = await upload([
+    HEADERS,
+    ['Operations', 'OPEX', 'PRJ-GEO-SJ-CR', 'San Jose Costa Rica', '', 'San Jose, Costa Rica', '2025-08-01', 100],
+    ['Operations', 'OPEX', 'PRJ-GEO-SJ-US', 'San Jose California', '', 'San Jose, California, United States', '2025-08-02', 100],
+    ['Operations', 'OPEX', 'PRJ-GEO-LONDON', 'London UK', '', 'London, United Kingdom', '2025-08-03', 100],
+  ])
+  assert.equal(committed.response.status, 201, JSON.stringify(committed.data))
+  const payload = await map()
+  const isSanJose = (value) => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes('san jose')
+  const costaRica = payload.budgetLocations.find((place) => isSanJose(place.city) && place.countryCode === 'CR')
+  const california = payload.budgetLocations.find((place) => isSanJose(place.city) && place.countryCode === 'US')
+  const london = placeByCity(payload, 'London')
+  assert.ok(costaRica, JSON.stringify({ locations: payload.budgetLocations, unresolved: payload.unresolvedBudgetLocations }))
+  assert.equal(costaRica.countryCode, 'CR')
+  assert.ok(Math.abs(costaRica.latitude - 9.9333) < 0.1)
+  assert.ok(Math.abs(costaRica.longitude - -84.0833) < 0.1)
+  assert.ok(california)
+  assert.equal(california.countryCode, 'US')
+  assert.ok(Math.abs(california.latitude - 37.3382) < 0.1)
+  assert.ok(london)
+  assert.equal(london.countryCode, 'GB')
+  assert.ok(Math.abs(london.latitude - 51.5072) < 0.1)
 })

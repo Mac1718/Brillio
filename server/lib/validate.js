@@ -102,8 +102,8 @@ export function quarterBounds(year, quarter) {
 
 /**
  * PO Date is the single source of truth for the reporting financial year and
- * quarter. It is mandatory: a missing or unreadable PO Date is a validation
- * error, so a record is never given a guessed quarter.
+ * quarter. It is optional; a missing or unreadable PO Date never gets a
+ * guessed quarter.
  */
 export function classifyPoDate(value) {
   const text = value == null ? '' : String(value).trim()
@@ -274,30 +274,23 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
   const memo = cleanText(input.memo, 400)
   const description = cleanText(input.description, 2000)
 
-  if (!assetId && !serial && !projectId && !memo && !description) {
-    if (lenient) warnings.push('No Asset ID, Serial Number, Project ID or Memo; the row was kept and identified by its contents')
-    else errors.push('Requires an Asset ID, Serial Number, Project ID, Memo or Description')
+  if (!assetId && !serial && !projectId && !memo && !description && lenient) {
+    warnings.push('No Asset ID, Serial Number, Project ID or Memo; the row was kept and identified by its contents')
   }
 
-  // Financial year and quarter come only from a valid PO Date. A blank or
-  // unreadable PO Date is reported as a warning for Excel uploads and as an
-  // error for manual entry; it is never silently replaced with the current
-  // year or quarter, and it is never taken from the Purchase Date.
+  // Financial year and quarter come only from a valid PO Date. A blank PO Date
+  // is accepted without classification; an invalid supplied date is warned on
+  // Excel import or rejected for manual entry. No year is guessed.
   let poDate = classifyPoDate(input.poDate)
   if (poDate.error) {
-    if (!lenient) {
+    const hasPoDate = input.poDate != null && String(input.poDate).trim() !== ''
+    if (!lenient && hasPoDate) {
       errors.push(poDate.error)
-    } else {
-      // PO Date is the only source of the reporting period. An Excel row is
-      // still imported with its data intact, but it gets no guessed year or
-      // quarter and the warning says exactly why.
-      warnings.push(`${poDate.error}. Imported without a financial year or quarter.`)
-      // A blank or unreadable PO Date is stored without a reporting year or
-      // quarter. The year and quarter columns are kept non-null for the DB
-      // constraint, but they carry no meaningful period and the UI shows
-      // "Not Available" because the PO Date is missing.
-      poDate = { iso: null, year: 0, quarter: '', month: null }
     }
+    // The year and quarter columns remain non-null for the database constraint;
+    // zero/empty is the sentinel for a record with no reporting period.
+    if (lenient && hasPoDate) warnings.push(`${poDate.error}. Imported without a financial year or quarter.`)
+    poDate = { iso: null, year: 0, quarter: '', month: null }
   }
 
   const quantityRaw = input.quantity

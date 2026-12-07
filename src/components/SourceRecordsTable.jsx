@@ -229,7 +229,9 @@ export default function SourceRecordsTable({
   const saveCell = async (item, column, value) => {
     const trimmed = value === '' ? null : value
     try {
-      if (column.recordKey) {
+      if (column.key === 'memoDescription') {
+        await api.patch(`/assessments/${item.id}`, { memo: trimmed, description: null })
+      } else if (column.recordKey) {
         await api.patch(`/assessments/${item.id}`, { [column.recordKey]: trimmed })
       } else if (column.kind === 'custom') {
         await api.patch(`/assessments/${item.id}`, { custom: { [column.customKey]: value } })
@@ -261,14 +263,6 @@ export default function SourceRecordsTable({
       }
     }
 
-    if (!['projectId', 'memo', 'description'].some((key) => String(payload[key] ?? '').trim())) {
-      setDraftError('Enter a Project ID, Memo or Description so the new row can be identified.')
-      return
-    }
-    if (!payload.poDate) {
-      setDraftError('Enter a PO Date: it determines the financial year and quarter of the new row.')
-      return
-    }
     if (Object.keys(custom).length) payload.custom = custom
     if (periods.length) payload.periods = periods
 

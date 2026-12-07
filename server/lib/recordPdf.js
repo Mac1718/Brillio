@@ -150,33 +150,16 @@ function softwareDocument(record) {
     meta: [
       heroBand([
         { label: 'Status', value: text(record.softwareStatus) },
-        { label: 'Expiry date', value: expiry, note: record.daysRemaining != null ? `${record.daysRemaining} days remaining` : 'No expiry recorded' },
+        { label: 'Expire Date', value: expiry, note: record.daysRemaining != null ? `${record.daysRemaining} days remaining` : 'No expiry recorded' },
         { label: 'Vendor', value: text(record.vendorName) },
-        { label: 'Record ID', value: String(record.id || '').slice(0, 8).toUpperCase() },
       ]),
-      sectionTitle('Licence details'),
+      sectionTitle('Software asset details'),
       detailTable([
-        ['Software name', text(record.name)],
-        ['Licence type', text(record.licenceType)],
-        ['Licence quantity', text(record.licenceQuantity)],
-        ['Software status', text(record.softwareStatus)],
-        ['Expiry state', text(record.expiryState)],
-        ['Database record ID', text(record.id)],
+        ['Software Name', text(record.name)],
+        ['Vendor', text(record.vendorName)],
+        ['Status', text(record.softwareStatus)],
+        ['Expire Date', text(record.expiryDate)],
       ]),
-      sectionTitle('Vendor & procurement'),
-      detailTable([
-        ['Software vendor', text(record.vendorName)],
-        ['Purchased date', text(record.purchasedDate)],
-        ['Expiry date', text(record.expiryDate)],
-        ['Days remaining', record.daysRemaining != null ? String(record.daysRemaining) : 'Not calculated'],
-      ]),
-      {
-        unbreakable: true,
-        stack: [
-          sectionTitle('Notes'),
-          { text: text(record.remarks, 'No remarks recorded for this licence.'), fontSize: 9, color: BODY, lineHeight: 1.4 },
-        ],
-      },
       ...(record.customColumns?.length
         ? [
             sectionTitle('Custom columns'),
@@ -239,7 +222,7 @@ export async function renderBudgetRecordPdf(fields) {
     defaultStyle: { font: 'Roboto', fontSize: 9, color: BODY },
     content: [
       { text: 'Budget Record', fontSize: 19, bold: true, color: INK, margin: [0, 0, 0, 5] },
-      { text: 'Application Budget · Individual record export', fontSize: 9, color: MUTED, margin: [0, 0, 0, 14] },
+      { text: 'Budget · Individual record export', fontSize: 9, color: MUTED, margin: [0, 0, 0, 14] },
       budgetFieldsTable(fields),
     ],
   }
@@ -274,7 +257,7 @@ const budgetBodyCell = {
   lineHeight: 1.12,
 }
 
-export async function renderBudgetSheetPdf({ columns, rows, title = 'Budget Data', subtitle = 'Application Budget · Exported records' }) {
+export async function renderBudgetSheetPdf({ columns, rows, title = 'Budget Data', subtitle = 'Budget · Exported records' }) {
   preparePdf()
   if (!columns.length) throw new Error('There are no Budget columns to export')
 
@@ -346,11 +329,11 @@ export async function renderBudgetSheetPdf({ columns, rows, title = 'Budget Data
     pageOrientation: 'landscape',
     pageMargins: [24, 30, 24, 36],
     defaultStyle: { font: 'Roboto', fontSize: 6.6, color: BODY },
-    info: { title: `${title} — Application Budget`, author: 'Brillio', subject: 'Budget export', creator: 'Brillio IT Assessment' },
+    info: { title: `${title} — Budget`, author: 'Brillio', subject: 'Budget export', creator: 'Brillio IT Assessment' },
     footer: (currentPage, pageCount) => ({
       margin: [24, 10, 24, 0],
       columns: [
-        { text: 'Brillio · Application Budget', fontSize: 7, color: MUTED },
+        { text: 'Brillio · Budget', fontSize: 7, color: MUTED },
         { text: `Page ${currentPage} of ${pageCount}`, fontSize: 7, color: MUTED, alignment: 'right' },
       ],
     }),

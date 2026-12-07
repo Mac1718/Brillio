@@ -13,20 +13,25 @@ import { countryAt, countryByCode, countryFromText, resolveGlobalCity } from './
 export function parseLocationText(raw) {
   const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
   if (!text) return { city: '', state: '', country: '' }
-  const parts = text
+  let parts = text
     .split(/\s*[,;|/]\s*|\s{2,}/)
     .map((part) => part.trim())
     .filter(Boolean)
-  const city = parts[0] || ''
-  let state = ''
-  let country = ''
-  for (const part of parts.slice(1)) {
-    if (!country && countryFromText(part)) {
-      country = part
-      continue
+  if (parts.length === 1) {
+    const words = text.split(' ')
+    // Also accept common unpunctuated cells such as "Chennai India" and
+    // "London United Kingdom" while preserving multiword city names.
+    for (let count = Math.min(5, words.length - 1); count > 0; count -= 1) {
+      const suffix = words.slice(-count).join(' ')
+      if (!countryFromText(suffix)) continue
+      parts = [words.slice(0, -count).join(' '), suffix]
+      break
     }
-    if (!state) state = part
   }
+  const countryIndex = parts.findLastIndex((part) => Boolean(countryFromText(part)))
+  const country = countryIndex > 0 ? parts[countryIndex] : ''
+  const city = parts[0] || ''
+  const state = parts.slice(1, countryIndex > 0 ? countryIndex : undefined).join(', ')
   return { city, state, country }
 }
 
@@ -53,10 +58,11 @@ const keysFor = (city, state) => ({
 })
 
 async function store(cityKey, stateKey, resolved) {
+  const countryCode = String(resolved.countryCode || '').toUpperCase()
   await query(
     `INSERT INTO city_locations (id, city_key, state_key, city, state, country, country_code, latitude, longitude, source, resolved_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'geonames', ?)
-     ON CONFLICT (city_key, state_key) DO NOTHING`,
+     ON CONFLICT (city_key, state_key, country_code) DO NOTHING`,
     [
       crypto.randomUUID(),
       cityKey,
@@ -64,13 +70,16 @@ async function store(cityKey, stateKey, resolved) {
       resolved.city,
       resolved.state,
       resolved.country || null,
-      resolved.countryCode || null,
+      countryCode || null,
       resolved.latitude,
       resolved.longitude,
       new Date().toISOString(),
     ],
   )
-  const rows = await query('SELECT * FROM city_locations WHERE city_key = ? AND state_key = ?', [cityKey, stateKey])
+  const rows = await query(
+    'SELECT * FROM city_locations WHERE city_key = ? AND state_key = ? AND country_code = ?',
+    [cityKey, stateKey, countryCode],
+  )
   return shape(rows[0])
 }
 
@@ -116,9 +125,17 @@ export async function resolveLocation(city, state, country) {
   if (!String(city || '').trim()) return null
   const { cityKey, stateKey } = keysFor(city, state)
   const cached = await query('SELECT * FROM city_locations WHERE city_key = ? AND state_key = ?', [cityKey, stateKey])
-  if (cached[0]) return awaitComplete(cached[0])
+  const requestedCountry = countryFromText(country)?.cca2 || ''
+  if (requestedCountry) {
+    const exact = cached.find((row) => row.country_code === requestedCountry)
+    if (exact) return awaitComplete(exact)
+  } else if (cached.length === 1) {
+    return awaitComplete(cached[0])
+  }
   const resolved = await resolveOne(city, state, country)
   if (!resolved) return null
+  const match = cached.find((row) => row.country_code === resolved.countryCode)
+  if (match) return awaitComplete(match)
   return store(cityKey, stateKey, resolved)
 }
 
@@ -142,15 +159,28 @@ async function awaitComplete(row) {
 export async function resolveLocations(groups) {
   if (!groups.length) return []
   const cachedRows = await query('SELECT * FROM city_locations')
-  const byKey = new Map(cachedRows.map((row) => [`${row.city_key}||${row.state_key}`, row]))
+  const byKey = new Map()
+  for (const row of cachedRows) {
+    const key = `${row.city_key}||${row.state_key}`
+    if (!byKey.has(key)) byKey.set(key, [])
+    byKey.get(key).push(row)
+  }
   const result = []
   for (const group of groups) {
     const { cityKey, stateKey } = keysFor(group.city, group.state)
-    const cached = byKey.get(`${cityKey}||${stateKey}`)
-    let location = cached ? await awaitComplete(cached) : null
+    const cached = byKey.get(`${cityKey}||${stateKey}`) || []
+    const requestedCountry = countryFromText(group.country)?.cca2 || ''
+    let location = requestedCountry
+      ? (cached.find((row) => row.country_code === requestedCountry) ? await awaitComplete(cached.find((row) => row.country_code === requestedCountry)) : null)
+      : cached.length === 1
+        ? await awaitComplete(cached[0])
+        : null
     if (!location) {
       const resolved = await resolveOne(group.city, group.state, group.country)
-      if (resolved) location = await store(cityKey, stateKey, resolved)
+      if (resolved) {
+        const match = cached.find((row) => row.country_code === resolved.countryCode)
+        location = match ? await awaitComplete(match) : await store(cityKey, stateKey, resolved)
+      }
     }
     result.push({ ...group, location })
   }

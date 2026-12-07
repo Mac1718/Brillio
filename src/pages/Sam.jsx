@@ -7,7 +7,7 @@ import DownloadColumnsDialog from '../components/DownloadColumnsDialog'
 import { Badge, Card, CardHeader, EmptyState, KpiCard, PageHeader } from '../components/ui'
 import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
 import SamImportPanel from '../components/SamImportPanel'
-import { ManageColumnsDialog } from '../components/CustomColumnDialogs'
+import { CustomColumnDialog, ManageColumnsDialog } from '../components/CustomColumnDialogs'
 import { api, toQueryString } from '../lib/api'
 import { formatCurrency } from '../lib/format'
 import { useConfirm } from '../components/ConfirmDialog'
@@ -20,9 +20,8 @@ const SAM_DOWNLOAD_FORMATS = [
 
 const SAM_STANDARD_COLUMNS = [
   { key: 'name', label: 'Software Name' },
-  { key: 'vendorName', label: 'Software Vendor' },
-  { key: 'softwareStatus', label: 'Software Status' },
-  { key: 'purchasedDate', label: 'Purchase Date' },
+  { key: 'vendorName', label: 'Vendor' },
+  { key: 'softwareStatus', label: 'Status' },
   { key: 'expiryDate', label: 'Expire Date' },
 ]
 
@@ -544,14 +543,17 @@ export default function Sam({ notify, refreshKey = 0 }) {
               <button type="button" className="btn" onClick={() => downloadTemplate(notify)}>
                 <Download size={15} /> Download Template
               </button>
+              <button type="button" className="btn" onClick={() => setColumnForm(true)}>
+                <Plus size={15} /> Add Column
+              </button>
               <button type="button" className="btn" onClick={() => setManageColumns(true)}>
-                <Columns3 size={15} /> Columns
+                <Columns3 size={15} /> Manage Columns
               </button>
               <button type="button" className="btn" onClick={() => setUploading(true)}>
                 <UploadCloud size={15} /> Upload Excel
               </button>
               <button type="button" className="btn btn-primary" onClick={() => setEditing({ ...EMPTY })}>
-                <Plus size={15} /> Add Software
+                <Plus size={15} /> Add Row
               </button>
             </>
           ) : null
@@ -579,7 +581,7 @@ export default function Sam({ notify, refreshKey = 0 }) {
             {byVendor.length ? (
               <BarChartView data={byVendor.slice(0, 8)} horizontal name="Licences" />
             ) : (
-              <NoChartData message="No software vendor values were recorded for these records." fields="Software Vendor column" />
+              <NoChartData message="No software vendor values were recorded for these records." fields="Vendor column" />
             )}
           </ChartFrame>
 
@@ -603,10 +605,10 @@ export default function Sam({ notify, refreshKey = 0 }) {
             <Search size={14} />
             <input
               className="input"
-              placeholder="Search by software name or vendor…"
+              placeholder="Search name, vendor, status, expiry date…"
               value={filters.search}
               onChange={update('search')}
-              aria-label="Search by software name or vendor"
+              aria-label="Search software records by name, vendor, status, expiry date or licence type"
             />
           </div>
           <select className="input input-auto" value={filters.softwareStatus} onChange={update('softwareStatus')}>
@@ -697,9 +699,8 @@ export default function Sam({ notify, refreshKey = 0 }) {
                     />
                   </th>
                   <th>Software Name</th>
-                  <th>Software Vendor</th>
-                  <th>Software Status</th>
-                  <th>Purchase Date</th>
+                  <th>Vendor</th>
+                  <th>Status</th>
                   <th>Expire Date</th>
                   {columns.map((column) => <th key={column.id}>{column.label}</th>)}
                   <th className="text-right">Actions</th>
@@ -743,7 +744,6 @@ export default function Sam({ notify, refreshKey = 0 }) {
                           </div>
                         ) : null}
                       </td>
-                      <td className="mono">{show(item.purchasedDate)}</td>
                       <td className="mono">
                         <div style={{ color: item.expiryState === 'expired' ? 'var(--red)' : item.expiryState === 'expiring30' ? 'var(--amber)' : undefined }}>
                           {show(item.expiryDate)}
@@ -856,6 +856,14 @@ export default function Sam({ notify, refreshKey = 0 }) {
           onChanged={() => {
             load()
           }}
+        />
+      ) : null}
+      {columnForm ? (
+        <CustomColumnDialog
+          module="software"
+          notify={notify}
+          onClose={() => setColumnForm(false)}
+          onSaved={() => { setColumnForm(false); load() }}
         />
       ) : null}
     </div>

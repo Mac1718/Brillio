@@ -144,7 +144,7 @@ export default function RecordForm({ open, mode = 'create', record, columns = []
               </label>
               <label className="field">
                 <span className="field-label">PO Date</span>
-                <input type="date" className="input" value={form.poDate} onChange={set('poDate')} required />
+                <input type="date" className="input" value={form.poDate} onChange={set('poDate')} />
               </label>
               <label className="field">
                 <span className="field-label">PO</span>

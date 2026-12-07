@@ -11,7 +11,6 @@ import {
   LogOut,
   Package,
   Settings,
-  ShieldCheck,
   Table,
   Trash2,
   TrendingDown,
@@ -29,7 +28,7 @@ const NAV_GROUPS = [
   {
     label: 'Financial Management',
     items: [
-      { id: 'inventory', label: 'Application Budget', icon: Table },
+      { id: 'inventory', label: 'Budget', icon: Table },
       { id: 'analytics', label: 'Quarterly & Yearly Analytics', icon: BarChart3, long: true },
       { id: 'capex', label: 'CAPEX Management', icon: TrendingUp },
       { id: 'opex', label: 'OPEX Management', icon: TrendingDown },
@@ -41,7 +40,6 @@ const NAV_GROUPS = [
     label: 'Asset Management',
     items: [
       { id: 'hardware', label: 'Hardware Components', icon: Cpu },
-      { id: 'warranty', label: 'Warranty & Maintenance', icon: ShieldCheck },
       { id: 'sam', label: 'SAM – Software Asset Management', icon: Package, long: true },
     ],
   },

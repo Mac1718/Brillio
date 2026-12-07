@@ -12,17 +12,20 @@ export const BUDGET_SHEET_COLUMNS = [
   { key: 'department', label: 'Department', fieldKey: 'department', recordKey: 'department', aliases: ['Department'], type: 'text', width: 140 },
   { key: 'costType', label: 'Cost Type', fieldKey: 'costType', recordKey: 'costType', aliases: ['Cost Type'], type: 'text', width: 120 },
   { key: 'projectId', label: 'Project ID', fieldKey: 'projectId', recordKey: 'projectId', aliases: ['Project ID'], type: 'text', width: 130 },
-  { key: 'projectName', label: 'Proj Name', fieldKey: 'projectName', recordKey: 'projectName', aliases: ['Proj Name', 'Project Name'], type: 'text', width: 190 },
+  { key: 'projectName', label: 'Project Name', fieldKey: 'projectName', recordKey: 'projectName', aliases: ['Proj Name', 'Project Name'], type: 'text', width: 190 },
   { key: 'category', label: 'Category', fieldKey: 'category', recordKey: 'category', aliases: ['Category'], type: 'text', width: 130 },
-  { key: 'memo', label: 'Memo', fieldKey: 'memo', recordKey: 'memo', aliases: ['Memo', 'Memo Header'], type: 'text', width: 190 },
-  { key: 'description', label: 'Description', fieldKey: 'description', recordKey: 'description', aliases: ['Description', 'Item Description'], type: 'text', width: 240 },
+  { key: 'memoDescription', label: 'Memo Header / Description', fieldKeys: ['memo', 'description'], fieldKey: 'memo', recordKey: 'memo', aliases: ['Memo Header / Description', 'Memo Header/Description', 'Memo/Description', 'Memo Header', 'Memo', 'Description', 'Item Description'], type: 'text', width: 240 },
   { key: 'bau', label: 'BAU', fieldKey: 'bau', recordKey: 'bau', aliases: ['BAU'], type: 'text', width: 80 },
   { key: 'vendorName', label: 'Vendor Name', fieldKey: 'supplier', recordKey: 'vendorName', aliases: ['Vendor Name', 'Vendor Name / Role', 'Supplier', 'Vendor'], type: 'text', width: 170 },
-  { key: 'location', label: 'Location', fieldKey: 'location', recordKey: 'location', aliases: ['Location', 'Site', 'Office'], type: 'text', width: 150 },
+  { key: 'location', label: 'Location', fieldKey: 'location', recordKey: 'location', aliases: ['Location', 'City', 'Site', 'Office', 'Building', 'Floor', 'Branch'], type: 'text', width: 170 },
   { key: 'remarks', label: 'Remarks', fieldKey: 'remarks', recordKey: 'remarks', aliases: ['Remarks'], type: 'text', width: 210 },
+  { key: 'costQ1', label: 'Cost - Q1', aliases: ['Cost - Q1', 'Cost Q1'], type: 'currency', width: 140, quarter: 'Q1' },
+  { key: 'costQ2', label: 'Cost - Q2', aliases: ['Cost - Q2', 'Cost Q2'], type: 'currency', width: 140, quarter: 'Q2' },
+  { key: 'costQ3', label: 'Cost - Q3', aliases: ['Cost - Q3', 'Cost Q3'], type: 'currency', width: 140, quarter: 'Q3' },
+  { key: 'costQ4', label: 'Cost - Q4', aliases: ['Cost - Q4', 'Cost Q4'], type: 'currency', width: 140, quarter: 'Q4' },
   { key: 'totalQ1Q4', label: 'Total of Q1-Q4', aliases: ['Total of Q1-Q4'], type: 'currency', width: 160 },
   { key: 'totalBudgetFy', label: 'Total Budget FY', fieldKey: 'totalBudgetFy', recordKey: 'totalBudgetFy', aliases: ['Total Budget FY'], type: 'currency', width: 160 },
-  { key: 'spendFy', label: 'Spend', fieldKey: 'spendFy', recordKey: 'spendFy', aliases: ['Spend', 'Spend FY'], type: 'currency', width: 130 },
+  { key: 'spendFy', label: 'Spend FY', fieldKey: 'spendFy', recordKey: 'spendFy', aliases: ['Spend FY', 'Spend'], type: 'currency', width: 130 },
   { key: 'savings', label: 'Savings', fieldKey: 'savings', recordKey: 'savings', aliases: ['Savings'], type: 'currency', width: 130 },
   { key: 'budgetSpendDifference', label: 'Difference of Total Budget vs Spend', aliases: ['Difference of Total Budget vs Spend'], type: 'currency', width: 240 },
   { key: 'excess', label: 'Excess', fieldKey: 'excess', recordKey: 'excess', aliases: ['Excess'], type: 'currency', width: 130 },
@@ -42,7 +45,7 @@ ASSET_FIELDS.forEach((field) => {
   field.synonyms.forEach((alias) => fieldKeyByHeader.set(normalizeHeader(alias), field.key))
 })
 
-const BUDGET_FIELD_KEYS = new Set(BUDGET_SHEET_COLUMNS.map((column) => column.fieldKey).filter(Boolean))
+const BUDGET_FIELD_KEYS = new Set(BUDGET_SHEET_COLUMNS.flatMap((column) => column.fieldKeys || [column.fieldKey]).filter(Boolean))
 
 /**
  * True when an uploaded heading already feeds a standard Budget column, even

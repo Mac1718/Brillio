@@ -35,6 +35,7 @@ function workbook(rows) {
 async function upload(buffer, filename, endpoint = '/api/assessments/import/commit') {
   const form = new FormData()
   form.append('file', new Blob([buffer]), filename)
+  if (endpoint.startsWith('/api/assessments/import/')) form.append('module', 'assessments')
   const response = await fetch(`${BASE}${endpoint}`, {
     method: 'POST',
     headers: { Cookie: adminCookie },
@@ -181,10 +182,13 @@ test('quarterly imports stay year-specific through Budget, analytics and exports
   const budgetRows = XLSX.utils.sheet_to_json(XLSX.read(budget.buffer, { type: 'buffer' }).Sheets.Budget, { header: 1, defval: '' })
   const budgetHeaders = budgetRows[0].map((cell) => String(cell).trim())
   assert.equal(budgetRows.length, 2)
-  assert.equal(budgetHeaders.includes('Cost - Q1'), false)
+  assert.equal(budgetHeaders.includes('Cost - Q1'), true)
   for (const label of dynamicLabels) assert.ok(budgetHeaders.includes(label))
   assert.equal(budgetRows[1][budgetHeaders.indexOf("Q1'26 A")], 11)
   assert.equal(budgetRows[1][budgetHeaders.indexOf("Q1'27 F")], 111)
+  assert.equal(budgetRows[1][budgetHeaders.indexOf('Cost - Q1')], 11)
+  assert.equal(budgetRows[1][budgetHeaders.indexOf('Cost - Q2')], 22)
+  assert.equal(budgetRows[1][budgetHeaders.indexOf('Total of Q1-Q4')], 33)
 
   const full = await download(`/api/excel/export?scope=selection&ids=${id}`)
   assert.equal(full.response.status, 200)

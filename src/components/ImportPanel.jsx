@@ -23,6 +23,7 @@ export default function ImportPanel({ onImported, notify }) {
     try {
       const form = new FormData()
       form.append('file', nextFile)
+      form.append('module', 'assessments')
       if (Object.keys(nextOverrides).length) form.append('overrides', JSON.stringify(nextOverrides))
       setPreview(await api.upload('/assessments/import/preview', form))
     } catch (err) {
@@ -66,6 +67,7 @@ export default function ImportPanel({ onImported, notify }) {
     try {
       const form = new FormData()
       form.append('file', file)
+      form.append('module', 'assessments')
       if (Object.keys(overrides).length) form.append('overrides', JSON.stringify(overrides))
       const response = await api.upload('/assessments/import/commit', form)
       setResult(response)

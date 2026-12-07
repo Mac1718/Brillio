@@ -45,6 +45,7 @@ function workbook(rows) {
 async function upload(rows, endpoint = '/api/assessments/import/commit', overrides = null) {
   const form = new FormData()
   form.append('file', new Blob([workbook(rows)]), 'vendor-mapping.xlsx')
+  if (endpoint.startsWith('/api/assessments/import/')) form.append('module', 'assessments')
   if (overrides) form.append('overrides', JSON.stringify(overrides))
   const response = await fetch(`${BASE}${endpoint}`, {
     method: 'POST',
