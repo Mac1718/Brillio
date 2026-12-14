@@ -17,7 +17,13 @@
     "test:storage": "node --test qa/storage.test.mjs",
     "test:locations": "node --test qa/budget-locations.test.mjs",
     "test:export": "node --test qa/export-custom.test.mjs",
-    "test:vendor-mapping": "node --test qa/vendor-mapping.test.mjs"
+    "test:vendor-mapping": "node --test qa/vendor-mapping.test.mjs",
+    "test:budget-control": "node --test qa/budget-control.test.mjs",
+    "test:hardware": "node --test qa/hardware-register.test.mjs",
+    "test:quarterly": "node --test qa/quarterly-budget.test.mjs",
+    "test:source-records": "node --test qa/source-records.test.mjs",
+    "test": "node --test qa/*.test.mjs",
+    "test:hardware-module": "node --test qa/hardware-module.test.mjs"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
@@ -31,6 +37,7 @@
     "jsonwebtoken": "^9.0.2",
     "lucide-react": "^0.468.0",
     "multer": "^2.0.2",
+    "nodemailer": "^10.6.7",
     "pdfmake": "^0.3.15",
     "pg": "^8.16.3",
     "react": "^18.3.1",

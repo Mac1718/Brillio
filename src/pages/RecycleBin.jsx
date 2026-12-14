@@ -9,9 +9,10 @@ const MODULE_OPTIONS = [
   { value: 'assessments', label: 'Assessment records' },
   { value: 'vendors', label: 'Vendors' },
   { value: 'software', label: 'Software licences' },
+  { value: 'hardware', label: 'Hardware components' },
 ]
 
-const MODULE_TONE = { assessments: 'brand', vendors: 'violet', software: 'blue' }
+const MODULE_TONE = { assessments: 'brand', vendors: 'violet', software: 'blue', hardware: 'amber' }
 
 function formatDateTime(value) {
   if (!value) return '—'
@@ -162,6 +163,7 @@ export default function RecycleBin({ notify, refreshKey = 0, onChanged }) {
     { value: 'assessments', label: 'Assessments', count: counts.assessments || 0 },
     { value: 'vendors', label: 'Vendors', count: counts.vendors || 0 },
     { value: 'software', label: 'Software', count: counts.software || 0 },
+    { value: 'hardware', label: 'Hardware', count: counts.hardware || 0 },
   ]
 
   return (
@@ -281,7 +283,7 @@ export default function RecycleBin({ notify, refreshKey = 0, onChanged }) {
             description={
               hasFilters
                 ? 'Widen the filters or clear the search to see every deleted record.'
-                : 'Deleted assessments, vendors and software licences appear here and can be restored for 72 hours.'
+                : 'Deleted assessment, vendor, software and Hardware records appear here and can be restored for 72 hours.'
             }
           />
         ) : null}

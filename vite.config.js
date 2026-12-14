@@ -8,6 +8,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: Number(process.env.PORT_WEB || 5199),
+    strictPort: true,
     proxy: {
       '/api': { target: apiTarget, changeOrigin: false },
     },

@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, History, UploadCloud } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, History, UploadCloud } from 'lucide-react'
 import ImportPanel from '../components/ImportPanel'
 import { Badge, Card, CardHeader, PageHeader } from '../components/ui'
-import { api, toQueryString } from '../lib/api'
-import { downloadBlob } from '../lib/downloads'
-import { QUARTERS } from '../lib/quarters'
+import { api } from '../lib/api'
 import { useAuth } from '../auth/AuthContext'
 
 const ACTION_TONE = { create: 'green', update: 'blue', skip: 'neutral', error: 'red' }
@@ -16,17 +14,12 @@ const ACTION_LABEL = { create: 'New', update: 'Update', skip: 'Unchanged', error
  * Three distinct operations live here:
  *  1. Import a register (new records, column mapping, validation, duplicates).
  *  2. Reimport an exported workbook (updates existing records by Record ID).
- *  3. Export records or a blank template.
  * Record management stays in Assessment Records; nothing is uploaded there.
  */
 export default function ExcelCenter({ notify, settings, onChanged, navigate }) {
   const { isAdmin } = useAuth()
-  const currency = settings?.currency || 'INR'
   const fileRef = useRef(null)
 
-  const [scope, setScope] = useState('')
-  const [year, setYear] = useState('')
-  const [costType, setCostType] = useState('')
   const [busy, setBusy] = useState('')
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -45,22 +38,6 @@ export default function ExcelCenter({ notify, settings, onChanged, navigate }) {
   }, [isAdmin])
 
   useEffect(() => { loadImports() }, [loadImports])
-
-  const download = async (options, label) => {
-    setBusy(label)
-    setError('')
-    try {
-      const result = await downloadBlob(
-        `/excel/export${toQueryString({ scope: options.scope || 'filtered', year, quarter: options.quarter ?? scope, costType: options.costType ?? costType })}`,
-        { fallback: 'brillo-export.xlsx' },
-      )
-      notify?.(options.scope === 'template' ? 'Blank template downloaded' : `${label} downloaded — ${result.count} record${result.count === 1 ? '' : 's'}`)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy('')
-    }
-  }
 
   const pickFile = async (event) => {
     const chosen = event.target.files?.[0]
@@ -109,7 +86,7 @@ export default function ExcelCenter({ notify, settings, onChanged, navigate }) {
     <div className="fade-in">
       <PageHeader
         title="Excel Center"
-        description="The single place for Excel files: import a register, preview and validate every row, reimport an edited workbook, and export records. Imported records are managed in Assessment Records."
+        description="The single place for Excel files: import a register, preview and validate every row, and reimport an edited workbook. Imported records are managed in Assessment Records."
         actions={navigate ? <button type="button" className="btn" onClick={() => navigate('assessments')}>Open Assessment Records</button> : null}
       />
 
@@ -131,63 +108,7 @@ export default function ExcelCenter({ notify, settings, onChanged, navigate }) {
         </div>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card>
-          <CardHeader title="Export" subtitle="Workbook with Consolidated, CAPEX, OPEX, Summary and instructions sheets" />
-          <div className="export-panel">
-            <div className="export-controls">
-              <label className="export-field">
-                <span className="export-label">Financial year</span>
-                <select className="input" value={year} onChange={(event) => setYear(event.target.value)}>
-                  <option value="">All years</option>
-                  {[2023, 2024, 2025, 2026, 2027].map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
-              <label className="export-field">
-                <span className="export-label">Quarter</span>
-                <select className="input" value={scope} onChange={(event) => setScope(event.target.value)}>
-                  <option value="">Whole year</option>
-                  {QUARTERS.map((quarter) => <option key={quarter} value={quarter}>{quarter}</option>)}
-                </select>
-              </label>
-              <label className="export-field">
-                <span className="export-label">Cost type</span>
-                <select className="input" value={costType} onChange={(event) => setCostType(event.target.value)}>
-                  <option value="">All cost types</option>
-                  <option value="CAPEX">CAPEX only</option>
-                  <option value="OPEX">OPEX only</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="export-actions">
-              <button type="button" className="btn btn-primary" onClick={() => download({ scope: 'all', quarter: '', costType: '' }, 'All records')} disabled={Boolean(busy)}>
-                <Download size={14} /> All records
-              </button>
-              <button type="button" className="btn" onClick={() => download({ scope: 'filtered' }, 'Filtered export')} disabled={Boolean(busy)}>
-                <Download size={14} /> Current filters
-              </button>
-              <button type="button" className="btn" onClick={() => download({ scope: 'capex', costType: '' }, 'CAPEX export')} disabled={Boolean(busy)}>
-                <Download size={14} /> CAPEX
-              </button>
-              <button type="button" className="btn" onClick={() => download({ scope: 'opex', costType: '' }, 'OPEX export')} disabled={Boolean(busy)}>
-                <Download size={14} /> OPEX
-              </button>
-              <button type="button" className="btn" onClick={() => download({ scope: 'quarter', quarter: scope || 'Q1', costType: '' }, `Q${(scope || 'Q1').slice(1)} export`)} disabled={Boolean(busy)}>
-                <Download size={14} /> {scope || 'Q1'} report
-              </button>
-              <button type="button" className="btn" onClick={() => download({ scope: 'template', quarter: '', costType: '' }, 'Blank template')} disabled={Boolean(busy)}>
-                <Download size={14} /> Blank template
-              </button>
-            </div>
-
-            <p className="export-note">
-              Currency cells use INR formatting, dates are written as ISO dates, and each sheet carries a filterable header plus a totals row with SUM formulas.
-              Custom columns are appended to every data sheet. Exported files reimport with the same column names.
-            </p>
-          </div>
-        </Card>
-
+      <div className="grid gap-4">
         <Card>
           <CardHeader title="Reimport an exported workbook" subtitle="Updates existing records by Record ID; blank Record IDs create new rows" />
           <div className="p-4 pt-2">

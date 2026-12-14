@@ -11,6 +11,7 @@ import { downloadBudgetColumns, downloadBudgetExcel, downloadBudgetRecord, downl
 import { api } from '../lib/api'
 import { formatCurrency, formatDate } from '../lib/format'
 import { useAuth } from '../auth/AuthContext'
+import BudgetControlCenter from '../components/BudgetControlCenter'
 
 /**
  * Budget (formerly Asset Inventory).
@@ -114,6 +115,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
 
   return (
     <div className="fade-in">
+      <BudgetControlCenter notify={notify} onChanged={afterChange} />
       <PageHeader
         title="Budget"
         description={`Budget for “${dataset.fileName}” · ${dataset.sheetName}. Standard Budget columns appear first, followed by supported custom fields and year-wise quarter columns. Missing values display as “-”.`}

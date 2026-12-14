@@ -37,17 +37,17 @@ const NAV_GROUPS = [
     ],
   },
   {
-    label: 'Asset Management',
-    items: [
-      { id: 'hardware', label: 'Hardware Components', icon: Cpu },
-      { id: 'sam', label: 'SAM – Software Asset Management', icon: Package, long: true },
-    ],
-  },
-  {
     label: 'Vendor Management',
     items: [
       { id: 'vendors', label: 'Vendor Directory', icon: Building2 },
       { id: 'departments', label: 'Department Analytics', icon: Building2 },
+    ],
+  },
+  {
+    label: 'Asset Management',
+    items: [
+      { id: 'hardware', label: 'Hardware Components', icon: Cpu },
+      { id: 'sam', label: 'SAM – Software Asset Management', icon: Package, long: true },
     ],
   },
   {
