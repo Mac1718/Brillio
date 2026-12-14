@@ -769,6 +769,108 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS hardware_assets_serial ON hardware_assets (serial);
     `,
   },
+  {
+    id: '022_budget_control_center',
+    sql: `
+      CREATE TABLE IF NOT EXISTS annual_budgets (
+        id TEXT PRIMARY KEY,
+        financial_year TEXT NOT NULL,
+        initial_amount REAL NOT NULL DEFAULT 0,
+        additions REAL NOT NULL DEFAULT 0,
+        deductions REAL NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT 'INR',
+        configured_by TEXT,
+        configured_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS annual_budgets_year_unique ON annual_budgets (financial_year);
+
+      CREATE TABLE IF NOT EXISTS budget_transactions (
+        id TEXT PRIMARY KEY,
+        financial_year TEXT NOT NULL,
+        type TEXT NOT NULL,
+        amount REAL,
+        previous_value REAL,
+        new_value REAL,
+        difference REAL,
+        reason TEXT,
+        reference TEXT,
+        description TEXT,
+        source TEXT NOT NULL DEFAULT 'Manual',
+        user_id TEXT,
+        user_name TEXT,
+        user_role TEXT,
+        related_project TEXT,
+        related_department TEXT,
+        created_at TEXT NOT NULL,
+        notification_id TEXT
+      );
+      CREATE INDEX IF NOT EXISTS budget_transactions_year ON budget_transactions (financial_year, created_at);
+      CREATE INDEX IF NOT EXISTS budget_transactions_type ON budget_transactions (type);
+
+      CREATE TABLE IF NOT EXISTS budget_allocations (
+        id TEXT PRIMARY KEY,
+        financial_year TEXT NOT NULL,
+        assessment_id TEXT,
+        amount REAL NOT NULL,
+        source TEXT NOT NULL DEFAULT 'Excel Upload',
+        created_by TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS budget_allocations_year ON budget_allocations (financial_year);
+      CREATE INDEX IF NOT EXISTS budget_allocations_assessment ON budget_allocations (assessment_id);
+
+      CREATE TABLE IF NOT EXISTS budget_notifications (
+        id TEXT PRIMARY KEY,
+        transaction_id TEXT,
+        recipient_email TEXT NOT NULL,
+        status TEXT NOT NULL,
+        error TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS budget_notifications_tx ON budget_notifications (transaction_id);
+    `,
+  },
+  {
+    // The Hardware register now stores the full asset columns an IT service desk
+    // exports. Existing rows keep every value: the new columns start null and
+    // the older shared columns (asset_id, category, employee, serial, model,
+    // location, department, notes, warranty_end, asset_status) are reused.
+    id: '023_hardware_management',
+    run: async () => {
+      const addColumn = async (table, column, type) => {
+        try {
+          await exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        } catch (error) {
+          if (!/duplicate column|already exists/i.test(String(error.message))) throw error
+        }
+      }
+      for (const [column, type] of [
+        ['assigned_employee_number', 'TEXT'],
+        ['model_display_name', 'TEXT'],
+        ['ci', 'TEXT'],
+        ['assigned_email', 'TEXT'],
+        ['stockroom', 'TEXT'],
+        ['po_number', 'TEXT'],
+        ['vendor', 'TEXT'],
+        ['lease_id', 'TEXT'],
+        ['managed_by', 'TEXT'],
+        ['company', 'TEXT'],
+        ['sys_updated_by', 'TEXT'],
+        ['u_asset_consolidate', 'TEXT'],
+        ['dedupe_key', 'TEXT'],
+        ['raw_row', 'TEXT'],
+        ['source_headers', 'TEXT'],
+        ['import_id', 'TEXT'],
+      ]) {
+        await addColumn('hardware_assets', column, type)
+      }
+      await exec('CREATE INDEX IF NOT EXISTS hardware_assets_asset_tag ON hardware_assets (asset_id)')
+      await exec('CREATE INDEX IF NOT EXISTS hardware_assets_dedupe ON hardware_assets (dedupe_key)')
+      await exec('CREATE INDEX IF NOT EXISTS hardware_assets_department ON hardware_assets (department)')
+      await exec('CREATE INDEX IF NOT EXISTS hardware_assets_location ON hardware_assets (location)')
+    },
+  },
 ]
 
 export async function migrate() {

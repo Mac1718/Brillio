@@ -22,6 +22,7 @@ import recycleBinRoutes from './routes/recycleBin.js'
 import exportRoutes from './routes/exports.js'
 import excelRoutes from './routes/excel.js'
 import financialRoutes from './routes/financial.js'
+import budgetRoutes from './routes/budget.js'
 import customFieldRoutes from './routes/customFields.js'
 import auditRoutes from './routes/audit.js'
 import filesRoutes from './routes/files.js'
@@ -141,6 +142,7 @@ app.use('/api/recycle-bin', recycleBinRoutes)
 app.use('/api/exports', exportRoutes)
 app.use('/api/excel', excelRoutes)
 app.use('/api/financial', financialRoutes)
+app.use('/api/budget', budgetRoutes)
 app.use('/api/custom-fields', customFieldRoutes)
 app.use('/api/audit', auditRoutes)
 app.use('/api/files', filesRoutes)

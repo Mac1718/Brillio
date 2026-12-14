@@ -36,6 +36,15 @@ const MODULES = {
     label: (row) => row.name || 'Vendor',
     subtitle: (row) => [row.city, row.state, row.country].filter(Boolean).join(', '),
   },
+  hardware: {
+    table: 'hardware_assets',
+    type: 'Hardware',
+    label: (row) => row.asset_id || row.serial || row.model_display_name || row.name || 'Hardware record',
+    subtitle: (row) =>
+      [row.model_category || row.category, row.employee, row.department, row.location]
+        .filter(Boolean)
+        .join(' · '),
+  },
   software: {
     table: 'software_assets',
     type: 'Software licence',
@@ -219,6 +228,25 @@ async function restoreOne(id) {
         return { ok: false, reason: 'An active record with the same identifier already exists' }
       }
       throw error
+    }
+
+    if (item.module === 'assessments') {
+      try {
+        const fyMatch = String(payload.assessment_year || '').match(/(\d{4})/)
+        const fyYear = fyMatch ? Number(fyMatch[1]) : null
+        if (fyYear && payload.total_budget_fy) {
+          const fy = `FY ${fyYear}-${String(fyYear + 1).slice(-2)}`
+          const amt = Number(payload.total_budget_fy)
+          if (Number.isFinite(amt) && amt !== 0) {
+            await scoped.query(
+              `INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, NULL, ?, ?, 'Restore', ?, ?, ?, ?, ?)`,
+              [crypto.randomUUID(), fy, amt, amt, 'Allocation restored from recycle bin', null, null, null, payload.project_id, new Date().toISOString()],
+            )
+          }
+        }
+      } catch {
+        // Allocation audit is best-effort on restore.
+      }
     }
 
     if (item.module === 'vendors') {

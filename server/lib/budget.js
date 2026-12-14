@@ -1,0 +1,70 @@
+import { one, query } from '../db.js'
+
+export function financialYearLabel(input) {
+  if (input == null || input === '') return null
+  const text = String(input).trim()
+  const match = text.match(/(20\d{2})/)
+  if (!match) return null
+  const year = Number(match[1])
+  if (!Number.isInteger(year) || year < 1900 || year > 2999) return null
+  return `FY ${year}-${String(year + 1).slice(-2)}`
+}
+
+export function assessmentFinancialYear(year) {
+  if (!Number.isInteger(year) || year < 1900 || year > 2999) return null
+  return `FY ${year}-${String(year + 1).slice(-2)}`
+}
+
+export async function getConfig(financialYear) {
+  return one('SELECT * FROM annual_budgets WHERE financial_year = ?', [financialYear])
+}
+
+export async function totalAllocations(financialYear) {
+  const match = String(financialYear || '').match(/FY\s*(\d{4})/)
+  const startYear = match ? Number(match[1]) : null
+  if (startYear == null) return 0
+  const row = await one(
+    'SELECT COALESCE(SUM(total_budget_fy), 0) AS total FROM assessments WHERE assessment_year = ?',
+    [startYear],
+  )
+  const value = row?.total
+  return Math.round((value == null || Number.isNaN(Number(value)) ? 0 : Number(value)) * 100) / 100
+}
+
+export async function computeSummary(financialYear) {
+  const cfg = await getConfig(financialYear)
+  const initial = cfg?.initial_amount == null ? 0 : Number(cfg.initial_amount)
+  const additions = cfg?.additions == null ? 0 : Number(cfg.additions)
+  const deductions = cfg?.deductions == null ? 0 : Number(cfg.deductions)
+  const allocations = await totalAllocations(financialYear)
+  const available = Math.round((initial + additions - deductions - allocations) * 100) / 100
+  const utilization = initial > 0 ? Math.round((allocations / initial) * 1000) / 10 : null
+  return {
+    financialYear,
+    configured: Boolean(cfg),
+    initialAmount: Math.round(initial * 100) / 100,
+    additions: Math.round(additions * 100) / 100,
+    deductions: Math.round(deductions * 100) / 100,
+    totalAllocations: allocations,
+    availableBudget: available,
+    utilizationPercent: utilization,
+    currency: cfg?.currency || 'INR',
+    configuredBy: cfg?.configured_by || null,
+    configuredAt: cfg?.configured_at || null,
+    updatedAt: cfg?.updated_at || null,
+  }
+}
+
+export async function listFinancialYears() {
+  const rows = await query('SELECT DISTINCT assessment_year AS y FROM assessments WHERE assessment_year IS NOT NULL AND assessment_year <> 0')
+  const set = new Set()
+  rows.forEach((row) => {
+    const label = assessmentFinancialYear(Number(row.y))
+    if (label) set.add(label)
+  })
+  const cfgRows = await query('SELECT financial_year FROM annual_budgets')
+  cfgRows.forEach((row) => set.add(row.financial_year))
+  const now = new Date().getFullYear()
+  for (let y = now - 1; y <= now + 2; y += 1) set.add(assessmentFinancialYear(y))
+  return [...set].sort()
+}

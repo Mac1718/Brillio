@@ -18,6 +18,7 @@ import { diffRecords, writeAudit, AUDIT_LABELS } from '../lib/audit.js'
 import { buildPeriodColumns, normalisePeriods, parsePeriodHeader, periodAmount, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
 import { parseLocationText } from '../lib/locations.js'
 import { normalizePlace } from '../lib/geocode.js'
+import { assessmentFinancialYear, financialYearLabel } from '../lib/budget.js'
 import { allPeriodColumns, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
 import { ASSET_FIELDS, fieldLabel, normalizeHeader, STANDARD_ASSESSMENT_KEYS } from '../../src/lib/fields.js'
 import { BUDGET_SHEET_COLUMNS, mapsToBudgetField, resolveBudgetSourceColumn } from '../../src/lib/budgetSheetColumns.js'
@@ -596,6 +597,12 @@ router.post('/import/commit', requireWrite, upload.single('file'), validateImpor
         // Year-wise quarterly and FY forecast values are stored per year and
         // never collapsed into four overwriting fields.
         await replacePeriods(scoped, recordId, record.periods, now)
+        const importAllocFy = assessmentFinancialYear(Number(record.assessmentYear))
+        const importAllocAmount = Number(record.totalBudgetFy)
+        if (importAllocFy && Number.isFinite(importAllocAmount) && importAllocAmount !== 0) {
+          await scoped.query(`INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, NULL, ?, ?, 'Excel Upload', ?, ?, ?, ?, ?)`,
+            [crypto.randomUUID(), importAllocFy, importAllocAmount, importAllocAmount, 'Allocation imported from Excel', req.user.id, req.user.name, req.user.role, record.projectId, now])
+        }
         if (preservedColumns.length) {
           const values = {}
           for (const column of preservedColumns) {
@@ -1101,6 +1108,18 @@ router.get('/source', async (req, res, next) => {
       // workbook has no explicit Cost - Qn value; historical period columns
       // remain available independently below.
       const standardValues = new Map()
+      // The fixed Cost - Qn fields read the record's own financial year. A row
+      // whose PO Date year has no quarter values yet (a PO dated in the year
+      // before the quarter columns, or a record with no PO Date) uses the
+      // nearest actual quarter year it does have, so the fixed columns stay
+      // usable. The year-specific dynamic columns are never changed by this.
+      const actualQuarterYears = [...new Set((periodValues[item.id] || [])
+        .filter((entry) => entry.kind === 'quarter' && entry.valueType === 'actual')
+        .map((entry) => entry.year))]
+      const recordYear = Number(item.assessmentYear)
+      const fixedQuarterYear = actualQuarterYears.includes(recordYear)
+        ? recordYear
+        : [...actualQuarterYears].sort((a, b) => Math.abs(a - (recordYear || 0)) - Math.abs(b - (recordYear || 0)) || a - b)[0] ?? null
       for (const budgetColumn of BUDGET_SHEET_COLUMNS) {
         const sourceColumn = resolveBudgetSourceColumn(columns, budgetColumn)
         let value = sourceColumn ? values[sourceColumn.key] ?? null : null
@@ -1114,7 +1133,7 @@ router.get('/source', async (req, res, next) => {
           const period = (periodValues[item.id] || []).find((entry) =>
             entry.kind === 'quarter' &&
             entry.valueType === 'actual' &&
-            entry.year === item.assessmentYear &&
+            entry.year === fixedQuarterYear &&
             entry.quarter === budgetColumn.quarter,
           )
           if (period) value = period.amount
@@ -1469,6 +1488,12 @@ router.post('/', requireWrite, async (req, res, next) => {
           }),
         )
         await replacePeriods(scoped, id, record.periods, now)
+        const allocFy = assessmentFinancialYear(Number(record.assessmentYear))
+        const allocAmount = Number(record.totalBudgetFy)
+        if (allocFy && Number.isFinite(allocAmount) && allocAmount !== 0) {
+          await scoped.query(`INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, NULL, ?, ?, 'Manual', ?, ?, ?, ?, ?)`,
+            [crypto.randomUUID(), allocFy, allocAmount, allocAmount, 'Allocation added on manual entry', req.user.id, req.user.name, req.user.role, record.projectId, now])
+        }
         if (req.body?.custom) {
           const saved = await saveCustomValues(scoped, id, req.body.custom, req.user)
           if (saved.errors.length) throw new HttpError(422, saved.errors[0])
@@ -1590,6 +1615,23 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
         updateValues(record, vendor?.id || null, dedupeKey, now, existing.id),
       )
       if (periodsOverride !== undefined) await replacePeriods(scoped, existing.id, record.periods, now)
+      // Allocation ledger: the annual budget's allocated total is derived from
+      // assessments, but every change is audited as a financial transaction.
+      const oldAlloc = Number(existing.total_budget_fy)
+      const newAlloc = Number(record.totalBudgetFy)
+      const oldFy = assessmentFinancialYear(Number(existing.assessment_year))
+      const newFy = assessmentFinancialYear(Number(record.assessmentYear))
+      if (oldFy && oldFy !== newFy && Number.isFinite(oldAlloc) && oldAlloc !== 0) {
+        await scoped.query(`INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, NULL, ?, ?, 'Excel Edit', ?, ?, ?, ?, ?)`,
+          [crypto.randomUUID(), oldFy, -oldAlloc, -oldAlloc, 'Allocation moved to another financial year', req.user.id, req.user.name, req.user.role, record.projectId || existing.project_id, now])
+      }
+      if (newFy && Number.isFinite(newAlloc) && newAlloc !== 0 && (oldFy !== newFy || oldAlloc !== newAlloc)) {
+        const delta = oldFy === newFy ? (newAlloc - (Number.isFinite(oldAlloc) ? oldAlloc : 0)) : newAlloc
+        if (delta !== 0) {
+          await scoped.query(`INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, NULL, ?, ?, 'Excel Edit', ?, ?, ?, ?, ?)`,
+            [crypto.randomUUID(), newFy, delta, delta, 'Allocation changed on record edit', req.user.id, req.user.name, req.user.role, record.projectId || existing.project_id, now])
+        }
+      }
       // A vendor created from the register stands where its rows stand. When the
       // last row in that city moves, the vendor moves with it, so the old city
       // keeps no stray marker. A city a person entered is never overwritten:
@@ -1824,6 +1866,12 @@ router.delete('/:id', requireWrite, async (req, res, next) => {
     if (!existing) return res.status(404).json({ error: 'Assessment not found' })
     const recycleId = await tx(async (scoped) => {
       const id = await recordDeletion(scoped, 'assessments', existing, req.user)
+      const delFy = assessmentFinancialYear(Number(existing.assessment_year))
+      const delAmount = Number(existing.total_budget_fy)
+      if (delFy && Number.isFinite(delAmount) && delAmount !== 0) {
+        await scoped.query(`INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, NULL, ?, ?, 'Deletion', ?, ?, ?, ?, ?)`,
+          [crypto.randomUUID(), delFy, -delAmount, -delAmount, 'Allocation removed on record deletion', req.user.id, req.user.name, req.user.role, existing.project_id, new Date().toISOString()])
+      }
       await scoped.query('DELETE FROM assessments WHERE id = ?', [existing.id])
       await writeAudit(scoped, {
         module: 'assessments',
