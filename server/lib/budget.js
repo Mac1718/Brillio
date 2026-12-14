@@ -10,6 +10,17 @@ export function financialYearLabel(input) {
   return `FY ${year}-${String(year + 1).slice(-2)}`
 }
 
+/**
+ * The first calendar year of a financial year, from "FY 2026-27", "2026-27" or
+ * "2026". Used when an import states its year instead of carrying a PO Date.
+ */
+export function financialYearStartYear(input) {
+  const label = financialYearLabel(input)
+  if (!label) return null
+  const match = label.match(/(\d{4})/)
+  return match ? Number(match[1]) : null
+}
+
 export function assessmentFinancialYear(year) {
   if (!Number.isInteger(year) || year < 1900 || year > 2999) return null
   return `FY ${year}-${String(year + 1).slice(-2)}`

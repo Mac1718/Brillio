@@ -1,9 +1,52 @@
 import { HARDWARE_FIELDS, HARDWARE_FIELD_BY_KEY, hardwareIdentity, matchHardwareHeader } from '../../src/lib/hardwareFields.js'
+import { detectMapping } from '../../src/lib/fields.js'
 import { parseWorkbook } from './excel.js'
 import { HttpError } from './http.js'
 import { isoDate, parseAssessmentDate } from './validate.js'
 
 const MAX_ROWS = 20000
+
+// Headings that only a Hardware register carries. Department, Location, Vendor
+// and Model appear in both modules, so they never decide the module on their own.
+const HARDWARE_ONLY_FIELDS = new Set([
+  'assignedTo', 'assignedNumber', 'assignedEmail', 'ci', 'modelDisplayName', 'installStatus', 'stockroom',
+  'poNumber', 'leaseId', 'managedBy', 'company', 'sysUpdatedBy', 'uAssetConsolidate', 'comments',
+])
+
+// Headings that prove a sheet is a SAM licence list, even when it carries a few
+// Hardware-looking columns next to them.
+const SAM_ONLY_LABELS = new Set(
+  ['software name', 'software vendor', 'software status', 'expire date', 'licence type', 'licence quantity', 'license type', 'license quantity']
+    .map((label) => label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()),
+)
+
+// Headings that only a Budget workbook carries (the shared field catalogue).
+const BUDGET_ONLY_FIELDS = [
+  'costType', 'projectId', 'projectName', 'memo', 'description', 'bau', 'remarks', 'employeeGl',
+  'totalBudgetFy', 'spendFy', 'savings', 'excess', 'poDate', 'pr', 'prDate',
+]
+
+/**
+ * True when a workbook is a Hardware register rather than a Budget sheet.
+ *
+ * The Budget importer is deliberately forgiving, so a Hardware file used to be
+ * accepted there and became a Budget record. The check needs two conditions: an
+ * asset identity plus Hardware-only headings, and no Budget-only heading. A
+ * Budget sheet that happens to contain Department or Vendor is never caught.
+ */
+export function looksLikeHardwareWorkbook(headers = []) {
+  const list = Array.isArray(headers) ? headers.filter(Boolean) : []
+  if (!list.length) return false
+  const normalized = list.map((header) => String(header).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim())
+  if (normalized.some((header) => SAM_ONLY_LABELS.has(header))) return false
+  const budgetMapping = detectMapping(list)
+  if (BUDGET_ONLY_FIELDS.some((key) => budgetMapping[key] != null)) return false
+  const matches = new Set(list.map((header) => matchHardwareHeader(header)).filter(Boolean))
+  const identity = matches.has('assetTag') || matches.has('serialNumber')
+  const hardwareOnly = [...matches].filter((key) => HARDWARE_ONLY_FIELDS.has(key))
+  if (!identity || !hardwareOnly.length) return false
+  return hardwareOnly.length >= 2 || matches.size >= 5
+}
 
 const cellText = (value) => {
   if (value == null) return null

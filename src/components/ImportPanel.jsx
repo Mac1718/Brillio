@@ -11,12 +11,15 @@ export default function ImportPanel({ onImported, notify }) {
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
   const [overrides, setOverrides] = useState({})
+  // A row without a readable PO Date still needs one financial year. The sheet
+  // may state it in its quarterly columns; otherwise the user picks it here.
+  const [financialYear, setFinancialYear] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
   const [dragging, setDragging] = useState(false)
 
-  const runPreview = async (nextFile, nextOverrides) => {
+  const runPreview = async (nextFile, nextOverrides, nextYear = financialYear) => {
     setBusy(true)
     setError('')
     setResult(null)
@@ -25,6 +28,7 @@ export default function ImportPanel({ onImported, notify }) {
       form.append('file', nextFile)
       form.append('module', 'assessments')
       if (Object.keys(nextOverrides).length) form.append('overrides', JSON.stringify(nextOverrides))
+      if (nextYear) form.append('financialYear', String(nextYear))
       setPreview(await api.upload('/assessments/import/preview', form))
     } catch (err) {
       setPreview(null)
@@ -69,6 +73,7 @@ export default function ImportPanel({ onImported, notify }) {
       form.append('file', file)
       form.append('module', 'assessments')
       if (Object.keys(overrides).length) form.append('overrides', JSON.stringify(overrides))
+      if (financialYear) form.append('financialYear', String(financialYear))
       const response = await api.upload('/assessments/import/commit', form)
       setResult(response)
       notify?.(`Imported ${response.summary.imported} assessment${response.summary.imported === 1 ? '' : 's'}`)
@@ -264,6 +269,23 @@ export default function ImportPanel({ onImported, notify }) {
                   <option value="">Not mapped</option>
                   {preview.headers.map((header, index) => (
                     <option key={`${header}-${index}`} value={index}>{header}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field" style={{ minWidth: 250 }}>
+                <span className="field-label">Financial year for rows without a PO Date</span>
+                <select
+                  className="input"
+                  value={financialYear}
+                  onChange={(event) => {
+                    const next = event.target.value
+                    setFinancialYear(next)
+                    if (file) runPreview(file, overrides, next)
+                  }}
+                >
+                  <option value="">From PO Date or quarterly columns</option>
+                  {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map((year) => (
+                    <option key={year} value={String(year)}>{`FY ${year}-${String(year + 1).slice(-2)}`}</option>
                   ))}
                 </select>
               </label>

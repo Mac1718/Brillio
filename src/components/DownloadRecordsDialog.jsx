@@ -19,6 +19,11 @@ export default function DownloadRecordsDialog({
   description = 'Select the records and file format to download.',
   formats = [{ value: 'xlsx', label: 'Excel', extension: '.xlsx', Icon: FileSpreadsheet }],
   viewportSafe = false,
+  // Modules name their records differently (Budget line, software licence,
+  // hardware asset), so the row text is injectable without changing SAM's view.
+  recordTitle = (record) => record.name || 'Untitled record',
+  recordMeta = (record) => [record.vendorName, record.expiryDate ? `Expires ${record.expiryDate}` : ''].filter(Boolean).join(' · '),
+  recordSearch = (record) => [record.name, record.vendorName, record.softwareStatus, record.expiryDate],
 }) {
   const [selected, setSelected] = useState(() => new Set())
   const [format, setFormat] = useState(formats[0]?.value || '')
@@ -67,10 +72,9 @@ export default function DownloadRecordsDialog({
     const term = search.trim().toLowerCase()
     if (!term) return records
     return records.filter((record) =>
-      [record.name, record.vendorName, record.softwareStatus, record.expiryDate]
-        .some((value) => String(value || '').toLowerCase().includes(term)),
+      recordSearch(record).some((value) => String(value || '').toLowerCase().includes(term)),
     )
-  }, [records, search])
+  }, [records, search, recordSearch])
 
   if (!open) return null
 
@@ -189,11 +193,9 @@ export default function DownloadRecordsDialog({
                   disabled={busy}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium" title={record.name}>{record.name || 'Untitled software'}</span>
+                  <span className="block truncate font-medium" title={recordTitle(record)}>{recordTitle(record)}</span>
                   <span className="block truncate text-[10.5px] faint">
-                    {[record.vendorName, record.expiryDate ? `Expires ${record.expiryDate}` : '']
-                      .filter(Boolean)
-                      .join(' · ') || 'No vendor or expiry recorded'}
+                    {recordMeta(record) || 'No details recorded'}
                   </span>
                 </span>
               </label>

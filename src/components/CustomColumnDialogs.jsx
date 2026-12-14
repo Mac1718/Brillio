@@ -25,7 +25,7 @@ export function CustomColumnDialog({ column = null, module = 'assessments', noti
   const [form, setForm] = useState({
     label: column?.label || '',
     type: column?.type || 'text',
-    required: ['assessments', 'software'].includes(module) ? false : Boolean(column?.required),
+    required: ['assessments', 'software', 'hardware'].includes(module) ? false : Boolean(column?.required),
     options: (column?.options || []).join(', '),
     defaultValue: column?.defaultValue || '',
   })
@@ -37,7 +37,7 @@ export function CustomColumnDialog({ column = null, module = 'assessments', noti
     setBusy(true)
     setError('')
     try {
-      const payload = { ...form, required: ['assessments', 'software'].includes(module) ? false : form.required, module }
+      const payload = { ...form, required: ['assessments', 'software', 'hardware'].includes(module) ? false : form.required, module }
       if (isEdit) await api.patch(`/custom-fields/${column.id}`, payload)
       else await api.post('/custom-fields', payload)
       notify?.(isEdit ? `Column “${form.label.trim()}” updated` : `Column “${form.label.trim()}” added`)
@@ -111,7 +111,7 @@ export function CustomColumnDialog({ column = null, module = 'assessments', noti
                 onChange={(event) => setForm((prev) => ({ ...prev, defaultValue: event.target.value }))}
               />
             </label>
-            {!['assessments', 'software'].includes(module) ? (
+            {!['assessments', 'software', 'hardware'].includes(module) ? (
               <label className="mt-3 flex items-center gap-2 text-[12.5px]">
                 <input type="checkbox" checked={form.required} onChange={(event) => setForm((prev) => ({ ...prev, required: event.target.checked }))} />
                 Mandatory

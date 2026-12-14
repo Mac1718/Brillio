@@ -9,32 +9,32 @@ import { formatBudgetValue, isMissingValue } from '../src/lib/format.js'
 import { BUDGET_SHEET_COLUMNS, resolveBudgetSourceColumn } from '../src/lib/budgetSheetColumns.js'
 import { parsePeriodHeader } from '../src/lib/periods.js'
 
+// The 24 approved Budget columns, in the approved order.
 const REQUIRED_BUDGET_HEADERS = [
   'Department',
   'Cost Type',
   'Project ID',
   'Project Name',
+  'Employee ID / GL',
   'Category',
-  'Memo Header / Description',
+  'Memo Header',
+  'Description',
   'BAU',
   'Vendor Name',
   'Location',
   'Remarks',
-  'Cost - Q1',
-  'Cost - Q2',
-  'Cost - Q3',
-  'Cost - Q4',
-  'Total of Q1-Q4',
-  'Total Budget FY',
-  'Spend FY',
-  'Savings',
-  'Difference of Total Budget vs Spend',
-  'Excess',
-  'Excess of Total Budget vs Spend',
   'PO #',
   'PO Date',
   'PR #',
   'PR Date',
+  'Total Budget FY',
+  'Spend FY',
+  'Savings',
+  'Excess',
+  "Q1'26 A",
+  "Q2'26 A",
+  "Q3'26 F",
+  "Q4'26 F",
 ]
 
 const ROOT = path.resolve(import.meta.dirname, '..')
@@ -100,10 +100,17 @@ test('Budget value formatting uses a hyphen only for missing values', () => {
   assert.equal(formatBudgetValue('Active', 'sheet', 'INR'), 'Active')
 })
 
-test('Budget Sheet standard columns include the requested fixed quarter fields', () => {
+test('Budget Sheet has exactly the 24 approved columns in order', () => {
   assert.deepEqual(BUDGET_SHEET_COLUMNS.map((column) => column.label), REQUIRED_BUDGET_HEADERS)
-  assert.equal(BUDGET_SHEET_COLUMNS.filter((column) => /^Cost - Q[1-4]$/.test(column.label)).length, 4)
+  assert.equal(BUDGET_SHEET_COLUMNS.length, 24)
+  const generic = /^(Cost - )?Q[1-4]$/
+  assert.equal(BUDGET_SHEET_COLUMNS.some((column) => generic.test(column.label)), false)
+  assert.equal(BUDGET_SHEET_COLUMNS.some((column) => /Difference|Total of Q1/i.test(column.label)), false)
   assert.equal(parsePeriodHeader('Total of Q1-Q4'), null)
+  assert.deepEqual(
+    BUDGET_SHEET_COLUMNS.filter((column) => column.quarter).map((column) => [column.quarter, column.year, column.valueType]),
+    [['Q1', 2026, 'actual'], ['Q2', 2026, 'actual'], ['Q3', 2026, 'forecast'], ['Q4', 2026, 'forecast']],
+  )
 })
 
 before(async () => {
@@ -187,8 +194,7 @@ test('Budget source table keeps supported and empty columns', async () => {
   const emptyRows = XLSX.utils.sheet_to_json(emptyBook.Sheets[emptyBook.SheetNames[0]], { header: 1 })
   assert.deepEqual(emptyRows, [REQUIRED_BUDGET_HEADERS])
 
-  const dynamicHeaders = ['Q1 26 A', 'Q2 26 A', 'Q3 26 A', 'Q4 26 A']
-  const headers = [...REQUIRED_BUDGET_HEADERS, ...dynamicHeaders, 'Budget Notes', 'Unused Budget Column']
+  const headers = [...REQUIRED_BUDGET_HEADERS, 'Budget Notes', 'Unused Budget Column']
   const buffer = workbook([
     headers,
     ...[
@@ -197,26 +203,26 @@ test('Budget source table keeps supported and empty columns', async () => {
         'Cost Type': 'CAPEX',
         'Project ID': 'QA-COLSET-1',
         'Project Name': 'Budget one',
-        'Memo Header / Description': 'Quarterly budget',
-        'Cost - Q1': 123.45,
-        'Cost - Q2': 10,
-        'Cost - Q3': 20,
-        'Cost - Q4': 30,
-        'Q1 26 A': 123.45,
-        'Q2 26 A': 10,
-        'Q3 26 A': 20,
-        'Q4 26 A': 30,
-        'Total of Q1-Q4': 999,
-        'Total Budget FY': 0,
-        'Spend FY': 25,
-        Savings: 5,
-        'Difference of Total Budget vs Spend': 75,
-        Excess: 15,
-        'Excess of Total Budget vs Spend': 40,
+        'Employee ID / GL': 'E-1001',
+        Category: 'Laptop',
+        'Memo Header': 'Quarterly budget',
+        Description: 'Item description',
+        BAU: 'Yes',
+        'Vendor Name': 'QA Vendor',
+        Location: 'Pune',
+        Remarks: 'Approved',
         'PO #': 'PO-1',
         'PO Date': '2026-03-15',
         'PR #': 'PR-1',
         'PR Date': '2026-04-15',
+        'Total Budget FY': 0,
+        'Spend FY': 25,
+        Savings: 5,
+        Excess: 15,
+        "Q1'26 A": 123.45,
+        "Q2'26 A": 10,
+        "Q3'26 F": 20,
+        "Q4'26 F": 30,
       },
       { 'Cost Type': 'OPEX', 'Project ID': 'QA-COLSET-2', 'Project Name': 'Budget two', 'PO Date': '2026-03-16', 'Budget Notes': 'Tail-only value' },
     ].map((row) => headers.map((header) => row[header] ?? '')),
@@ -245,12 +251,14 @@ test('Budget source table keeps supported and empty columns', async () => {
     const source = resolveBudgetSourceColumn(listed.data.columns, standard)
     return blankRecord.values[source.key]
   }
-  assert.equal(budgetValue('costQ1'), 123.45)
-  assert.equal(budgetValue('costQ2'), 10)
-  assert.equal(budgetValue('costQ3'), 20)
-  assert.equal(budgetValue('costQ4'), 30)
-  assert.equal(budgetValue('totalQ1Q4'), 183.45)
-  assert.equal(budgetValue('memoDescription'), 'Quarterly budget')
+  assert.equal(budgetValue('memo'), 'Quarterly budget')
+  assert.equal(budgetValue('description'), 'Item description')
+  assert.equal(budgetValue('employeeGl'), 'E-1001')
+  assert.equal(budgetValue('vendorName'), 'QA Vendor')
+  assert.equal(budgetValue('q1_2026_actual'), 123.45)
+  assert.equal(budgetValue('q2_2026_actual'), 10)
+  assert.equal(budgetValue('q3_2026_forecast'), 20)
+  assert.equal(budgetValue('q4_2026_forecast'), 30)
   assert.equal(blankRecord.values[notesColumn.key], null)
   assert.equal(blankRecord.values[unusedColumn.key], null)
   assert.equal(listed.data.items.find((item) => item.projectId === 'QA-COLSET-2').values[notesColumn.key], 'Tail-only value')
@@ -281,20 +289,21 @@ test('Budget source table keeps supported and empty columns', async () => {
     const exportHeaders = rows[0]
     const first = rows.find((row) => row[exportHeaders.indexOf('Project ID')] === 'QA-COLSET-1')
     assert.deepEqual(exportHeaders.slice(0, REQUIRED_BUDGET_HEADERS.length), REQUIRED_BUDGET_HEADERS)
-    for (const header of dynamicHeaders) assert.ok(exportHeaders.includes(header.replace(' 26', "'26")))
+    // The removed generic cost columns never come back.
+    for (const removed of ['Cost - Q1', 'Cost - Q2', 'Cost - Q3', 'Cost - Q4', 'Cost Q1', 'Total of Q1-Q4', 'Difference of Total Budget vs Spend', 'Excess of Total Budget vs Spend', 'Memo Header / Description']) {
+      assert.equal(exportHeaders.includes(removed), false, `Unexpected column in the Budget export: ${removed}`)
+    }
+    assert.equal(first[exportHeaders.indexOf('Memo Header')], 'Quarterly budget')
+    assert.equal(first[exportHeaders.indexOf('Description')], 'Item description')
+    assert.equal(first[exportHeaders.indexOf('Employee ID / GL')], 'E-1001')
     assert.equal(first[exportHeaders.indexOf("Q1'26 A")], 123.45)
     assert.equal(first[exportHeaders.indexOf("Q2'26 A")], 10)
-    assert.equal(first[exportHeaders.indexOf('Cost - Q1')], 123.45)
-    assert.equal(first[exportHeaders.indexOf('Cost - Q2')], 10)
-    assert.equal(first[exportHeaders.indexOf('Cost - Q3')], 20)
-    assert.equal(first[exportHeaders.indexOf('Cost - Q4')], 30)
-    assert.equal(first[exportHeaders.indexOf('Total of Q1-Q4')], 183.45)
+    assert.equal(first[exportHeaders.indexOf("Q3'26 F")], 20)
+    assert.equal(first[exportHeaders.indexOf("Q4'26 F")], 30)
     assert.equal(first[exportHeaders.indexOf('Total Budget FY')], 0)
     assert.equal(first[exportHeaders.indexOf('Spend FY')], 25)
     assert.equal(first[exportHeaders.indexOf('Savings')], 5)
-    assert.equal(first[exportHeaders.indexOf('Difference of Total Budget vs Spend')], 75)
     assert.equal(first[exportHeaders.indexOf('Excess')], 15)
-    assert.equal(first[exportHeaders.indexOf('Excess of Total Budget vs Spend')], 40)
     assert.equal(first[exportHeaders.indexOf('PO Date')], 46096)
     assert.equal(first[exportHeaders.indexOf('PR Date')], 46127)
   }
@@ -353,23 +362,23 @@ test('Budget source table keeps supported and empty columns', async () => {
   const departmentRows = XLSX.utils.sheet_to_json(departmentBook.Sheets[departmentBook.SheetNames[0]], { header: 1 })
   assert.deepEqual(departmentRows, [['Department'], ['Finance']])
 
-  const unavailableExport = await fetch(
+  // A removed generic cost column is no longer a Budget column, so it cannot
+  // be downloaded under its old key.
+  const removedColumnExport = await fetch(
     `${BASE}/api/assessments/source?download=column&columnKey=${encodeURIComponent('budget|budgetSpendDifference')}&search=QA-COLSET-1`,
     { headers: { Cookie: adminCookie } },
   )
-  assert.equal(unavailableExport.status, 200)
-  const unavailableBook = XLSX.read(Buffer.from(await unavailableExport.arrayBuffer()), { type: 'buffer' })
-  const unavailableRows = XLSX.utils.sheet_to_json(unavailableBook.Sheets[unavailableBook.SheetNames[0]], { header: 1 })
-  assert.deepEqual(unavailableRows, [['Difference of Total Budget vs Spend'], [75]])
+  assert.equal(removedColumnExport.status, 422)
 
-  const missingValueExport = await fetch(
-    `${BASE}/api/assessments/source?download=column&columnKey=${encodeURIComponent('budget|budgetSpendDifference')}&search=QA-COLSET-2`,
+  const missingQuarterExport = await fetch(
+    `${BASE}/api/assessments/source?download=column&columnKey=${encodeURIComponent('budget|q3_2026_forecast')}&search=QA-COLSET-2`,
     { headers: { Cookie: adminCookie } },
   )
-  assert.equal(missingValueExport.status, 200)
-  const missingValueBook = XLSX.read(Buffer.from(await missingValueExport.arrayBuffer()), { type: 'buffer' })
-  const missingValueRows = XLSX.utils.sheet_to_json(missingValueBook.Sheets[missingValueBook.SheetNames[0]], { header: 1, defval: '' })
-  assert.deepEqual(missingValueRows, [['Difference of Total Budget vs Spend'], ['']])
+  assert.equal(missingQuarterExport.status, 200)
+  const missingQuarterBook = XLSX.read(Buffer.from(await missingQuarterExport.arrayBuffer()), { type: 'buffer' })
+  const missingQuarterRows = XLSX.utils.sheet_to_json(missingQuarterBook.Sheets[missingQuarterBook.SheetNames[0]], { header: 1, defval: '' })
+  assert.equal(missingQuarterRows[0][0], "Q3'26 F")
+  assert.equal(missingQuarterRows[1]?.[0] ?? '', '')
 })
 
 test('Budget and SAM Excel imports remain isolated and reject a mismatched module', async () => {

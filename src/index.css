@@ -922,18 +922,15 @@ textarea {
   line-height: 1.5;
 }
 
+/* Opacity only. A transform here would stay on the page wrapper after the
+   animation and become the containing block for every `position: fixed`
+   dialog inside the page, which pushed those dialogs below the topbar. */
 .fade-in {
-  animation: fadeIn 0.25s ease both;
+  animation: fadeIn 0.22s ease;
 }
 @keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .drawer-scrim {
@@ -1183,14 +1180,19 @@ textarea {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 40px 14px 22px;
+  padding: 28px 14px;
+  overflow-y: auto;
   background: rgba(3, 7, 4, 0.55);
   backdrop-filter: blur(2px);
 }
 .modal {
   width: 100%;
   max-width: 620px;
-  margin: auto 0 0;
+  /* Auto margins centre a short dialog in the viewport and collapse to zero
+     when the content is taller than the screen, so nothing is clipped. */
+  margin: auto;
+  max-height: calc(100vh - 56px);
+  max-height: calc(100dvh - 56px);
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--panel);

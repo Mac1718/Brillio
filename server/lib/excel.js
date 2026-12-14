@@ -259,7 +259,7 @@ function detectDuplicateHeaders(headers) {
  * Parses + validates every row of the asset sheet. No record is written here;
  * this powers the preview and is re-run when the import is committed.
  */
-export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) {
+export function analyseWorkbook(buffer, { fileName = '', overrides = {}, financialYear = null } = {}) {
   const sheets = parseWorkbook(buffer, fileName)
   const { sheetName, structure } = findAssetSheet(sheets)
   const { mapping, applied } = coerceMapping(structure.mapping, structure.headers, overrides)
@@ -335,7 +335,7 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
           amount: cells[column.index],
         }))
     }
-    const result = normalizeAssessment(input, { source: 'excel' })
+    const result = normalizeAssessment(input, { source: 'excel', fallbackYear: financialYear })
     // A row with no identity column still needs a stable key, so it is
     // identified by its own cells: re-uploading the same sheet skips it. The
     // key covers the whole business entry, so a second cost line under the
@@ -391,6 +391,7 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
     overridesApplied: applied,
     missingMandatory,
     standard,
+    financialYear: financialYear ?? null,
     duplicates: { ...duplicates, periods: detected.duplicates },
     periodColumns,
     extraColumns,
@@ -403,7 +404,20 @@ export function analyseWorkbook(buffer, { fileName = '', overrides = {} } = {}) 
   }
 }
 
-export function summarise(rows, existingKeys = new Set()) {
+/**
+ * Stable identity of one Budget line, independent of its amounts.
+ * A re-uploaded file, or the same line with a changed Total Budget FY, is the
+ * same line: it must never become a second record and a second deduction.
+ * A row with no identity at all has no line key, so blank rows never collide.
+ */
+export function budgetLineKey(record = {}) {
+  const parts = [record.projectId, record.po, record.poDate, record.department, record.costType, record.memo, record.pr]
+    .map((value) => String(value ?? '').trim().toLowerCase())
+  if (!parts.slice(0, 2).some(Boolean) && !parts[6]) return null
+  return parts.join('|')
+}
+
+export function summarise(rows, existingKeys = new Set(), lineKeys = new Set()) {
   let valid = 0
   let invalid = 0
   let duplicates = 0
@@ -413,9 +427,14 @@ export function summarise(rows, existingKeys = new Set()) {
       invalid += 1
       return
     }
-    if (existingKeys.has(row.record.dedupeKey)) {
+    const line = budgetLineKey(row.record)
+    const sameLine = Boolean(line && lineKeys.has(line))
+    if (existingKeys.has(row.record.dedupeKey) || sameLine) {
       duplicates += 1
       row.duplicate = true
+      if (sameLine && !existingKeys.has(row.record.dedupeKey)) {
+        row.warnings = [...row.warnings, 'This Budget line is already stored; the stored values were kept and nothing was deducted twice']
+      }
       if (row.warnings.length) warnings += 1
       return
     }
@@ -426,8 +445,8 @@ export function summarise(rows, existingKeys = new Set()) {
 }
 
 /** Payload for the browser: summary + a capped sample of rows. */
-export function toPreviewPayload(analysis, existingKeys, { limit = 200 } = {}) {
-  const summary = summarise(analysis.rows, existingKeys)
+export function toPreviewPayload(analysis, existingKeys, { limit = 200, lineKeys = new Set() } = {}) {
+  const summary = summarise(analysis.rows, existingKeys, lineKeys)
   const sample = analysis.rows.slice(0, limit).map((row) => ({
     rowNumber: row.rowNumber,
     valid: row.valid,
@@ -481,6 +500,7 @@ export function toPreviewPayload(analysis, existingKeys, { limit = 200 } = {}) {
     costTypeAutoDetected: Boolean(analysis.costTypeAutoDetected),
     costSplit: analysis.costSplit || { CAPEX: 0, OPEX: 0, UNCLASSIFIED: 0 },
     standard: analysis.standard,
+    financialYear: analysis.financialYear ?? null,
     duplicates: analysis.duplicates,
     periodColumns: (analysis.periodColumns || []).map((column) => ({
       label: column.label,

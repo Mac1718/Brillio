@@ -6,6 +6,7 @@ import { config } from '../config.js'
 import { one, query, tx } from '../db.js'
 import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
+import { looksLikeHardwareWorkbook } from '../lib/hardwareExcel.js'
 import { recordDeletion } from '../lib/recycleBin.js'
 import { saveUpload, discardUpload } from '../lib/storedFiles.js'
 import { renderSoftwarePdf, renderSoftwareRecordsPdf, softwareFilename } from '../lib/recordPdf.js'
@@ -433,6 +434,19 @@ async function readUpload(req) {
   return { file, sheets }
 }
 
+/**
+ * A Hardware register must never become a SAM record. The SAM importer maps
+ * unknown headings as custom columns, so a Hardware workbook uploaded from the
+ * wrong panel used to create software records and Hardware-named SAM columns.
+ */
+function hardwareWorkbookGate(analysis) {
+  if (!looksLikeHardwareWorkbook(analysis.headers)) return
+  throw new HttpError(
+    422,
+    'This is a Hardware & Components workbook (Asset Tag / Serial Number / Hardware columns). Import it from Hardware & Components → Upload Excel. Nothing was added to SAM.',
+  )
+}
+
 async function existingDedupeKeys() {
   const rows = await query('SELECT dedupe_key FROM software_assets WHERE dedupe_key IS NOT NULL')
   return new Set(rows.map((row) => row.dedupe_key))
@@ -447,6 +461,7 @@ router.post('/import/preview', requireAdmin, upload.single('file'), validateImpo
       existingKeys: await existingDedupeKeys(),
       customColumnDefinitions: await listCustomColumns('software'),
     })
+    hardwareWorkbookGate(analysis)
     const rows = analysis.rows.slice(0, 200)
     res.json({ ...analysis, rows, rowsTruncated: analysis.rows.length > rows.length })
   } catch (error) {
@@ -464,6 +479,7 @@ router.post('/import/commit', requireAdmin, upload.single('file'), validateImpor
       existingKeys: await existingDedupeKeys(),
       customColumnDefinitions: await listCustomColumns('software'),
     })
+    hardwareWorkbookGate(analysis)
 
     const importable = analysis.rows.filter((row) => row.valid && !row.duplicate)
     if (!importable.length) {

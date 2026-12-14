@@ -9,6 +9,7 @@ import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../compone
 import SamImportPanel from '../components/SamImportPanel'
 import { CustomColumnDialog, ManageColumnsDialog } from '../components/CustomColumnDialogs'
 import { api, toQueryString } from '../lib/api'
+import useMirroredHorizontalScroll from '../lib/useMirroredHorizontalScroll'
 import { formatCurrency } from '../lib/format'
 import { useConfirm } from '../components/ConfirmDialog'
 import { useAuth } from '../auth/AuthContext'
@@ -365,6 +366,11 @@ export default function Sam({ notify, refreshKey = 0 }) {
   const recordsTableRef = useRef(null)
   const topScrollRef = useRef(null)
   const [recordsScrollWidth, setRecordsScrollWidth] = useState({ content: 0, viewport: 0 })
+  const hasHorizontalOverflow = recordsScrollWidth.content > recordsScrollWidth.viewport + 1
+
+  // The mirror bar above the table follows the table, and the table follows a
+  // drag on the mirror bar, without the two fighting on every scroll event.
+  useMirroredHorizontalScroll(recordsScrollRef, topScrollRef, hasHorizontalOverflow)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -659,19 +665,13 @@ export default function Sam({ notify, refreshKey = 0 }) {
 
         {items.length ? (
           <>
-            {recordsScrollWidth.content > recordsScrollWidth.viewport + 1 ? (
+            {hasHorizontalOverflow ? (
               <div
                 ref={topScrollRef}
                 className="sam-records-top-scroll"
                 role="region"
                 aria-label="Scroll Software Records horizontally"
                 tabIndex={0}
-                onScroll={(event) => {
-                  const tableContainer = recordsScrollRef.current
-                  if (tableContainer && Math.abs(tableContainer.scrollLeft - event.currentTarget.scrollLeft) > 1) {
-                    tableContainer.scrollLeft = event.currentTarget.scrollLeft
-                  }
-                }}
               >
                 <div style={{ width: recordsScrollWidth.content, height: 1 }} />
               </div>
@@ -679,12 +679,6 @@ export default function Sam({ notify, refreshKey = 0 }) {
             <div
               ref={recordsScrollRef}
               className="table-scroll"
-              onScroll={(event) => {
-                const topScrollbar = topScrollRef.current
-                if (topScrollbar && Math.abs(topScrollbar.scrollLeft - event.currentTarget.scrollLeft) > 1) {
-                  topScrollbar.scrollLeft = event.currentTarget.scrollLeft
-                }
-              }}
             >
             <table className="data-table" ref={recordsTableRef}>
               <thead>

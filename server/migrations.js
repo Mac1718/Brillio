@@ -871,6 +871,22 @@ const migrations = [
       await exec('CREATE INDEX IF NOT EXISTS hardware_assets_location ON hardware_assets (location)')
     },
   },
+  {
+    // Every Excel import belongs to exactly one module. The `imports` table is
+    // the Budget import history, so the module is stored explicitly: a Hardware
+    // import can never change the Budget page's workbook metadata. Existing
+    // rows are Budget imports and are marked as such.
+    id: '024_import_module_isolation',
+    run: async () => {
+      try {
+        await exec("ALTER TABLE imports ADD COLUMN module TEXT NOT NULL DEFAULT 'assessments'")
+      } catch (error) {
+        if (!/duplicate column|already exists/i.test(String(error.message))) throw error
+      }
+      await exec("UPDATE imports SET module = 'assessments' WHERE module IS NULL OR TRIM(module) = ''")
+      await exec('CREATE INDEX IF NOT EXISTS imports_module ON imports (module, created_at)')
+    },
+  },
 ]
 
 export async function migrate() {

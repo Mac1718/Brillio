@@ -23,7 +23,8 @@
     "test:quarterly": "node --test qa/quarterly-budget.test.mjs",
     "test:source-records": "node --test qa/source-records.test.mjs",
     "test": "node --test qa/*.test.mjs",
-    "test:hardware-module": "node --test qa/hardware-module.test.mjs"
+    "test:hardware-module": "node --test qa/hardware-module.test.mjs",
+    "test:budget-columns": "node --test qa/budget-columns.test.mjs"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",

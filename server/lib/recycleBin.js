@@ -289,14 +289,20 @@ export async function restoreRecords(ids) {
  * re-inserted record picks them up again with the same id.
  */
 async function removeRelatedRows(entries) {
-  const assessmentIds = entries
-    .filter((entry) => entry.module === 'assessments' && entry.record_id)
+  const recordIds = entries
+    .filter((entry) => ['assessments', 'hardware', 'software'].includes(entry.module) && entry.record_id)
     .map((entry) => entry.record_id)
-  if (!assessmentIds.length) return
-  for (let index = 0; index < assessmentIds.length; index += 200) {
-    const chunk = assessmentIds.slice(index, index + 200)
+  if (!recordIds.length) return
+  const assessmentIds = new Set(
+    entries.filter((entry) => entry.module === 'assessments' && entry.record_id).map((entry) => entry.record_id),
+  )
+  for (let index = 0; index < recordIds.length; index += 200) {
+    const chunk = recordIds.slice(index, index + 200)
     const ph = chunk.map(() => '?').join(', ')
-    await query(`DELETE FROM assessment_periods WHERE record_id IN (${ph})`, chunk)
+    const periods = chunk.filter((id) => assessmentIds.has(id))
+    if (periods.length) {
+      await query(`DELETE FROM assessment_periods WHERE record_id IN (${periods.map(() => '?').join(', ')})`, periods)
+    }
     await query(`DELETE FROM custom_values WHERE record_id IN (${ph})`, chunk)
   }
 }

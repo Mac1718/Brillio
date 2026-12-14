@@ -5,6 +5,7 @@ import { api, toQueryString } from '../lib/api'
 import { formatBudgetValue } from '../lib/format'
 import { BUDGET_SHEET_COLUMNS, mapsToBudgetField, resolveBudgetSourceColumn } from '../lib/budgetSheetColumns'
 import { parsePeriodHeader } from '../lib/periods'
+import useMirroredHorizontalScroll from '../lib/useMirroredHorizontalScroll'
 
 /** Decodes a `period|kind|year|quarter|valueType` column key. */
 function periodFromKey(key) {
@@ -105,13 +106,25 @@ export default function SourceRecordsTable({
   const tableRef = useRef(null)
   const [tableWidth, setTableWidth] = useState(0)
 
-  // The canonical Budget columns first, then the columns the user created, then
-  // the year-wise periods — the same order in every surface.
+  // The top bar and the table share one horizontal position without writing to
+  // each other on every scroll event.
+  useMirroredHorizontalScroll(tableScrollRef, topScrollRef)
+
+  // The 24 approved Budget columns first, then the columns the user created,
+  // then any other year-wise period — the same order in every surface.
   const displayColumns = useMemo(() => {
-    const resolved = BUDGET_SHEET_COLUMNS.map((column) => ({
-      ...column,
-      source: resolveBudgetSourceColumn(state.columns, column),
-    }))
+    const resolved = BUDGET_SHEET_COLUMNS.map((column) => {
+      if (column.quarter) {
+        // An approved quarter is its own year-wise period column, so editing
+        // it writes that one quarter of that one financial year.
+        const periodColumn = state.columns.find((entry) =>
+          entry.kind === 'period' &&
+          entry.key === `period|quarter|${column.year}|${column.quarter}|${column.valueType}`,
+        )
+        return { ...column, source: periodColumn, kind: periodColumn ? 'period' : undefined }
+      }
+      return { ...column, source: resolveBudgetSourceColumn(state.columns, column) }
+    })
     const usedSourceKeys = new Set(resolved.map((column) => column.source?.key).filter(Boolean))
     // Every other column the uploaded sheet really carries, in workbook order.
     // A quarter heading is shown once, as its year-wise period column below.
@@ -133,7 +146,7 @@ export default function SourceRecordsTable({
           source: column,
         })),
       ...state.columns
-        .filter((column) => column.kind === 'period')
+        .filter((column) => column.kind === 'period' && !usedSourceKeys.has(column.key))
         .map((column) => ({ ...column, type: 'currency', width: 145, source: column })),
     ]
   }, [state.columns])
@@ -155,11 +168,6 @@ export default function SourceRecordsTable({
     }
   }, [displayColumns.length, state.items.length, creating])
 
-  const syncHorizontalScroll = (source, target) => {
-    if (source && target && target.scrollLeft !== source.scrollLeft) {
-      target.scrollLeft = source.scrollLeft
-    }
-  }
 
   useEffect(() => {
     const timer = setTimeout(() => setTerm(search.trim()), 250)
@@ -212,7 +220,10 @@ export default function SourceRecordsTable({
           label: column.label,
           kind: column.type,
         })),
-        ...columns.filter((column) => column.kind === 'period'),
+        // The four approved quarters are already in the standard list above.
+        ...columns.filter((column) => column.kind === 'period' && !BUDGET_SHEET_COLUMNS.some(
+          (approved) => approved.quarter && `period|quarter|${approved.year}|${approved.quarter}|${approved.valueType}` === column.key,
+        )),
       ])
     } catch (err) {
       setError(err.message)
@@ -229,9 +240,7 @@ export default function SourceRecordsTable({
   const saveCell = async (item, column, value) => {
     const trimmed = value === '' ? null : value
     try {
-      if (column.key === 'memoDescription') {
-        await api.patch(`/assessments/${item.id}`, { memo: trimmed, description: null })
-      } else if (column.recordKey) {
+      if (column.recordKey) {
         await api.patch(`/assessments/${item.id}`, { [column.recordKey]: trimmed })
       } else if (column.kind === 'custom') {
         await api.patch(`/assessments/${item.id}`, { custom: { [column.customKey]: value } })
@@ -328,7 +337,6 @@ export default function SourceRecordsTable({
         <div
           ref={tableScrollRef}
           className="source-table-wrap"
-          onScroll={() => syncHorizontalScroll(tableScrollRef.current, topScrollRef.current)}
         >
           <div
             ref={topScrollRef}
@@ -336,7 +344,6 @@ export default function SourceRecordsTable({
             role="region"
             aria-label="Scroll Budget columns horizontally"
             tabIndex={0}
-            onScroll={() => syncHorizontalScroll(topScrollRef.current, tableScrollRef.current)}
           >
             <div style={{ width: tableWidth, height: 1 }} />
           </div>

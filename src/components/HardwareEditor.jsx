@@ -32,12 +32,46 @@ const formFrom = (record) => {
   return form
 }
 
-export default function HardwareEditor({ record, notify, onClose, onSaved }) {
+const customFormFrom = (columns = [], custom = {}) =>
+  Object.fromEntries(columns.map((column) => [column.key, custom?.[column.key] == null ? '' : String(custom[column.key])]))
+
+/** Value editor for one custom column, matched to its stored type. */
+function CustomInput({ column, value, onChange }) {
+  if (column.type === 'boolean') {
+    return (
+      <select className="input" value={value} onChange={onChange}>
+        <option value="">-</option>
+        <option value="true">Yes</option>
+        <option value="false">No</option>
+      </select>
+    )
+  }
+  if (column.type === 'date') return <input className="input" type="date" value={value} onChange={onChange} />
+  if (column.type === 'number' || column.type === 'currency' || column.type === 'percentage') {
+    return <input className="input" type="number" step="any" value={value} onChange={onChange} />
+  }
+  if (column.type === 'dropdown') {
+    return (
+      <select className="input" value={value} onChange={onChange}>
+        <option value="">-</option>
+        {(column.options || []).map((option) => <option key={option} value={option}>{option}</option>)}
+      </select>
+    )
+  }
+  if (column.type === 'multiline') {
+    return <textarea className="textarea" rows={3} value={value} onChange={onChange} />
+  }
+  return <input className="input" value={value} onChange={onChange} />
+}
+
+export default function HardwareEditor({ record, columns = [], notify, onClose, onSaved }) {
   const [form, setForm] = useState(() => formFrom(record))
+  const [custom, setCustom] = useState(() => customFormFrom(columns, record?.custom))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const set = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }))
+  const setCustomValue = (key) => (event) => setCustom((prev) => ({ ...prev, [key]: event.target.value }))
 
   const submit = async (event) => {
     event.preventDefault()
@@ -48,6 +82,9 @@ export default function HardwareEditor({ record, notify, onClose, onSaved }) {
       for (const [key, value] of Object.entries(form)) {
         payload[key] = String(value).trim() === '' ? null : value
       }
+      payload.custom = Object.fromEntries(
+        Object.entries(custom).map(([key, value]) => [key, String(value).trim() === '' ? null : value]),
+      )
       const result = record?.id
         ? await api.patch(`/hardware/${record.id}`, payload)
         : await api.post('/hardware', payload)
@@ -78,6 +115,23 @@ export default function HardwareEditor({ record, notify, onClose, onSaved }) {
             {error ? (
               <div className="mb-3 rounded-[8px] px-3 py-2 text-[12px]" style={{ background: 'var(--red-soft)', color: 'var(--red)' }} role="alert">
                 {error}
+              </div>
+            ) : null}
+            {columns.length ? (
+              <div>
+                <div className="form-section-title">Custom fields</div>
+                <div className="form-grid">
+                  {columns.map((column) => (
+                    <label key={column.id} className="field">
+                      <span className="field-label">{column.label}</span>
+                      <CustomInput
+                        column={column}
+                        value={custom[column.key] ?? ''}
+                        onChange={setCustomValue(column.key)}
+                      />
+                    </label>
+                  ))}
+                </div>
               </div>
             ) : null}
             {SECTIONS.map((section) => (

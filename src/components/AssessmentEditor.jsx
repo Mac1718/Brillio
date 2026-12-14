@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { X } from 'lucide-react'
 import { api } from '../lib/api'
 import { formatCurrency } from '../lib/format'
+import { BUDGET_QUARTER_COLUMNS } from '../lib/budgetSheetColumns'
 
 /**
  * Budget edit form.
@@ -24,8 +25,9 @@ const SECTIONS = [
       ['costType', 'Cost Type', 'select'],
       ['projectId', 'Project ID', 'text'],
       ['projectName', 'Project Name', 'text'],
+      ['employeeGl', 'Employee ID / GL', 'text'],
       ['category', 'Category', 'text'],
-      ['memo', 'Memo', 'text'],
+      ['memo', 'Memo Header', 'text'],
       ['description', 'Description', 'text'],
       ['bau', 'BAU', 'text'],
       ['vendorName', 'Vendor Name', 'text'],
@@ -59,6 +61,30 @@ const STANDARD_LABELS = new Set(SECTIONS.flatMap((section) => section.fields.map
 
 const emptyForm = () => Object.fromEntries(ALL_KEYS.map((key) => [key, '']))
 
+/** The stored amount of one approved quarterly column, or ''. */
+const quarterValue = (periods, column) => {
+  const found = (periods || []).find(
+    (period) =>
+      period.kind === 'quarter' &&
+      Number(period.year) === column.year &&
+      String(period.quarter).toUpperCase() === column.quarter &&
+      period.valueType === column.valueType,
+  )
+  return found?.amount == null ? '' : found.amount
+}
+
+/** Sets one approved quarter without touching any other year or quarter. */
+const withQuarter = (periods, column, value) => {
+  const key = `${column.year}|${column.quarter}|${column.valueType}`
+  const same = (period) => `${Number(period.year)}|${String(period.quarter).toUpperCase()}|${period.valueType}` === key
+  const rest = (periods || []).filter((period) => !same(period))
+  if (value === '' || value == null) return rest
+  return [
+    ...rest,
+    { kind: 'quarter', year: column.year, quarter: column.quarter, valueType: column.valueType, amount: value },
+  ]
+}
+
 function formFrom(record) {
   const form = emptyForm()
   for (const key of ALL_KEYS) {
@@ -78,6 +104,7 @@ export default function AssessmentEditor({ recordId = null, record: provided = n
   const [record, setRecord] = useState(provided)
   const [form, setForm] = useState(() => (provided ? formFrom(provided) : emptyForm()))
   const [custom, setCustom] = useState(() => ({ ...(provided?.custom || {}) }))
+  const [periods, setPeriods] = useState(() => [...(provided?.periods || [])])
   const [loading, setLoading] = useState(!provided && Boolean(recordId))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -95,6 +122,7 @@ export default function AssessmentEditor({ recordId = null, record: provided = n
       setRecord(data.item)
       setForm(formFrom(data.item))
       setCustom({ ...(data.item.custom || {}) })
+      setPeriods([...(data.item.periods || [])])
       setError('')
     } catch (err) {
       setError(err.message)
@@ -121,6 +149,9 @@ export default function AssessmentEditor({ recordId = null, record: provided = n
       for (const key of Object.keys(payload)) {
         if (key !== 'custom' && payload[key] === '') payload[key] = null
       }
+      // Quarter values are sent as the complete year-wise list, so an edit to
+      // one quarter can never discard another year's values.
+      payload.periods = periods
       if (isCreate) {
         await api.post('/assessments', payload)
         notify?.('Budget record created')
@@ -192,6 +223,30 @@ export default function AssessmentEditor({ recordId = null, record: provided = n
                   </div>
                 </div>
               ))}
+
+              <div>
+                <div className="form-section-title">Approved quarters (FY 2026)</div>
+                <div className="form-grid">
+                  {BUDGET_QUARTER_COLUMNS.map((column) => (
+                    <label key={column.key} className="field">
+                      <span className="field-label">{column.label}</span>
+                      <input
+                        className="input"
+                        type="number"
+                        step="0.01"
+                        value={quarterValue(periods, column)}
+                        onChange={(event) => setPeriods((current) => withQuarter(current, column, event.target.value))}
+                      />
+                      {quarterValue(periods, column) !== '' ? (
+                        <span className="field-hint">{formatCurrency(quarterValue(periods, column))}</span>
+                      ) : null}
+                    </label>
+                  ))}
+                </div>
+                <p className="field-hint">
+                  Quarterly values stay separate from Total Budget FY. The annual allocation uses Total Budget FY only.
+                </p>
+              </div>
 
               {customColumns.length ? (
                 <>

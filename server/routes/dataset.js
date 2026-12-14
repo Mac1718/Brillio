@@ -12,7 +12,9 @@ router.use(authenticate)
  */
 router.get('/', async (req, res, next) => {
   try {
-    const latest = await one('SELECT * FROM imports ORDER BY created_at DESC LIMIT 1')
+    // Only a Budget import describes the Budget workbook. A Hardware or SAM
+    // import writes its own row and must never change this page's metadata.
+    const latest = await one("SELECT * FROM imports WHERE COALESCE(module, 'assessments') = 'assessments' ORDER BY created_at DESC LIMIT 1")
     const sheets = latest ? await query('SELECT kind, payload FROM import_sheets WHERE import_id = ?', [latest.id]) : []
     const find = (kind) => {
       const row = sheets.find((sheet) => sheet.kind === kind)

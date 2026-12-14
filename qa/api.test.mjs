@@ -1837,11 +1837,12 @@ describe('budget excel export', () => {
   })
 
   test('downloads one Budget record with standard and dynamic period columns in XLSX and PDF formats', async () => {
+    // The 24 approved Budget columns, in the approved order.
     const expectedHeaders = [
-      'Department', 'Cost Type', 'Project ID', 'Project Name', 'Category', 'Memo Header / Description', 'BAU',
-      'Vendor Name', 'Location', 'Remarks', 'Cost - Q1', 'Cost - Q2', 'Cost - Q3', 'Cost - Q4', 'Total of Q1-Q4',
-      'Total Budget FY', 'Spend FY', 'Savings', 'Difference of Total Budget vs Spend', 'Excess',
-      'Excess of Total Budget vs Spend', 'PO #', 'PO Date', 'PR #', 'PR Date',
+      'Department', 'Cost Type', 'Project ID', 'Project Name', 'Employee ID / GL', 'Category',
+      'Memo Header', 'Description', 'BAU', 'Vendor Name', 'Location', 'Remarks',
+      'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
+      "Q1'26 A", "Q2'26 A", "Q3'26 F", "Q4'26 F",
     ]
     const xlsxQuery = new URLSearchParams({ download: 'all', format: 'xlsx', ids: assessmentId })
     const xlsxResponse = await fetch(`${BASE}/api/assessments/source?${xlsxQuery}`, { headers: { Cookie: cookies.admin } })
@@ -1850,7 +1851,9 @@ describe('budget excel export', () => {
     const workbook = XLSX.read(Buffer.from(await xlsxResponse.arrayBuffer()), { cellDates: true, cellNF: true })
     const exportedRows = XLSX.utils.sheet_to_json(workbook.Sheets.Budget, { header: 1, defval: '' })
     assert.deepEqual(exportedRows[0].slice(0, expectedHeaders.length), expectedHeaders)
-    assert.equal(exportedRows[0].filter((header) => /^Cost - Q[1-4]$/.test(header)).length, 4)
+    assert.equal(exportedRows[0].filter((header) => /^(Cost - )?Q[1-4]$/.test(header)).length, 0)
+    assert.equal(exportedRows[0].includes('Total of Q1-Q4'), false)
+    // A 2025 record keeps its own year-wise quarter column after the approved ones.
     assert.ok(exportedRows[0].some((header) => /^Q[1-4]'25 A$/.test(header)))
     assert.equal(exportedRows.length, 2)
 
@@ -2426,6 +2429,7 @@ describe('Budget edit field mapping', () => {
     assert.equal(cell('Project ID'), 'PRJ-QA-2')
     assert.equal(cell('Project Name'), 'QA Project Two')
     assert.equal(cell('Memo'), 'QA memo two')
+    assert.equal(cell('Employee ID / GL') ?? '', '')
     assert.equal(cell('Description'), 'QA description two')
     assert.equal(cell('Vendor Name'), 'QA Vendor Two')
     assert.equal(cell('Location'), 'Hyderabad')

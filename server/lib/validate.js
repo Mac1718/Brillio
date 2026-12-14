@@ -258,7 +258,7 @@ function assessmentPeriods(input, { year, issue, override }) {
  * Normalises one assessment from either Excel or manual entry. Both paths call
  * this function, so validation and date/quarter rules cannot drift apart.
  */
-export function normalizeAssessment(input, { source = 'manual', periods: periodsOverride } = {}) {
+export function normalizeAssessment(input, { source = 'manual', periods: periodsOverride, fallbackYear = null } = {}) {
   const errors = []
   const warnings = []
   // An Excel upload never rejects a row for a blank cell: a missing identity,
@@ -365,11 +365,23 @@ export function normalizeAssessment(input, { source = 'manual', periods: periods
   }
 
   // Year-wise quarters and FY forecasts are stored independently of PO year.
+  const chosenYear = Number.isInteger(Number(fallbackYear)) && Number(fallbackYear) >= 1900 && Number(fallbackYear) <= 2999
+    ? Number(fallbackYear)
+    : null
   record.periods = assessmentPeriods(input, {
-    year: record.assessmentYear,
+    year: record.assessmentYear || chosenYear,
     issue: (message) => fieldErrors.push(message),
     override: periodsOverride,
   })
+  // A row without a PO Date still states its financial year in its quarterly
+  // columns ("Q1'26 A") or through the year selected at import. Its allocation
+  // then belongs to that one financial year, never to none and never to all.
+  if (!record.assessmentYear) {
+    const periodYears = record.periods
+      .map((period) => Number(period.year))
+      .filter((year) => Number.isInteger(year) && year >= 1900 && year <= 2999)
+    record.assessmentYear = chosenYear ?? (periodYears.length ? Math.min(...periodYears) : 0)
+  }
   record.periodSignature = periodSignature(record.periods)
 
   record.dedupeKey =

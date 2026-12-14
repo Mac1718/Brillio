@@ -11,6 +11,9 @@ import { detectSheetStructure } from '../../src/lib/excel.js'
 import { ASSET_FIELDS } from '../../src/lib/fields.js'
 import { HARDWARE_FIELDS, hardwareIdentity } from '../../src/lib/hardwareFields.js'
 import { analyseHardwareWorkbook } from '../lib/hardwareExcel.js'
+import {
+  customValuesForRecord, customValuesForRecords, listCustomColumns, saveCustomValues,
+} from '../lib/customFields.js'
 import { isoDate, parseAssessmentDate } from '../lib/validate.js'
 import { writeAudit } from '../lib/audit.js'
 import { recordDeletion } from '../lib/recycleBin.js'
@@ -126,50 +129,82 @@ function recordFrom(body, existing = null) {
 
 const SORTABLE = new Set([...HARDWARE_FIELDS.map((field) => field.key), 'updatedAt', 'createdAt'])
 
-function sortValue(record, key) {
-  if (key === 'updatedAt') return record.updatedAt
-  if (key === 'createdAt') return record.createdAt
-  return record[key]
-}
+const sortValue = (record, key) =>
+  key === 'updatedAt' ? record.updatedAt : key === 'createdAt' ? record.createdAt : record[key]
 
-/** Applies the same search, column filters, sort and selection to list and export. */
-function collect(req) {
-  return query(`${selectSql} ORDER BY created_at DESC, id ASC`).then((rows) => {
-    const items = rows.map(shape)
-    const search = String(req.query.search || '').trim().toLowerCase()
-    const ids = new Set(String(req.query.ids || '').split(',').map((value) => value.trim()).filter(Boolean))
-    let selected = items
-    if (urlScope(req) === 'selection' && ids.size) selected = items.filter((item) => ids.has(item.id))
-    if (search) {
-      selected = selected.filter((item) =>
-        HARDWARE_FIELDS.map((field) => item[field.key]).filter(Boolean).join(' ').toLowerCase().includes(search),
-      )
-    }
-    for (const field of HARDWARE_FIELDS) {
-      const filter = String(req.query[`col_${field.key}`] || '').trim().toLowerCase()
-      if (!filter) continue
-      selected = selected.filter((item) => String(item[field.key] ?? '').toLowerCase().includes(filter))
-    }
-    for (const [key, field] of [['department', 'department'], ['location', 'location'], ['status', 'installStatus'], ['category', 'modelCategory'], ['vendor', 'vendor'], ['stockroom', 'stockroom']]) {
-      const filter = String(req.query[key] || '').trim().toLowerCase()
-      if (!filter || filter === 'all') continue
-      selected = selected.filter((item) => String(item[field] ?? '').toLowerCase() === filter)
-    }
-    const sort = SORTABLE.has(String(req.query.sort || '')) ? String(req.query.sort) : ''
-    if (sort) {
-      const dir = String(req.query.dir) === 'desc' ? -1 : 1
-      selected = [...selected].sort((a, b) => {
-        const left = sortValue(a, sort)
-        const right = sortValue(b, sort)
-        if (left == null && right == null) return 0
-        if (left == null) return 1
-        if (right == null) return -1
-        const comparison = String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: 'base' })
-        return comparison * dir
-      })
-    }
-    return { all: items, items: selected }
+/** Custom columns are identified by their generated key, never by a SQL name. */
+const customKeyOf = (key) => (String(key).startsWith('custom|') ? String(key).slice(7) : String(key))
+
+const listValue = (raw) =>
+  String(raw || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+
+/**
+ * Applies the same search, column filters, sort and selection to list and export.
+ * Custom column values are typed rows in custom_values, never SQL columns, so
+ * they are joined here for filtering, sorting and every export.
+ */
+async function collect(req, { applyFilters = true } = {}) {
+  const rows = await query(`${selectSql} ORDER BY created_at DESC, id ASC`)
+  const items = rows.map(shape)
+  const customColumns = await listCustomColumns('hardware')
+  const values = await customValuesForRecords(items.map((item) => item.id), 'hardware')
+  items.forEach((item) => {
+    item.custom = values[item.id] || {}
   })
+  if (!applyFilters) return { all: items, items, customColumns }
+
+  const search = String(req.query.search || '').trim().toLowerCase()
+  const ids = new Set(listValue(req.query.ids))
+  let selected = items
+  if (urlScope(req) === 'selection' && ids.size) selected = items.filter((item) => ids.has(item.id))
+  if (search) {
+    selected = selected.filter((item) =>
+      [
+        ...HARDWARE_FIELDS.map((field) => item[field.key]),
+        ...customColumns.map((column) => item.custom?.[column.key]),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(search),
+    )
+  }
+  for (const field of HARDWARE_FIELDS) {
+    const filter = String(req.query[`col_${field.key}`] || '').trim().toLowerCase()
+    if (!filter) continue
+    selected = selected.filter((item) => String(item[field.key] ?? '').toLowerCase().includes(filter))
+  }
+  for (const column of customColumns) {
+    const filter = String(req.query[`col_${column.key}`] || '').trim().toLowerCase()
+    if (!filter) continue
+    selected = selected.filter((item) => String(item.custom?.[column.key] ?? '').toLowerCase().includes(filter))
+  }
+  for (const [key, field] of [['department', 'department'], ['location', 'location'], ['status', 'installStatus'], ['category', 'modelCategory'], ['vendor', 'vendor'], ['stockroom', 'stockroom']]) {
+    const filter = String(req.query[key] || '').trim().toLowerCase()
+    if (!filter || filter === 'all') continue
+    selected = selected.filter((item) => String(item[field] ?? '').toLowerCase() === filter)
+  }
+  const requestedSort = String(req.query.sort || '')
+  const customSort = customColumns.find((column) => column.key === customKeyOf(requestedSort) && requestedSort.startsWith('custom|'))
+  const sort = customSort ? requestedSort : SORTABLE.has(requestedSort) ? requestedSort : ''
+  if (sort) {
+    const dir = String(req.query.dir) === 'desc' ? -1 : 1
+    const valueOf = (item) =>
+      customSort ? item.custom?.[customSort.key] : sortValue(item, sort)
+    selected = [...selected].sort((a, b) => {
+      const left = valueOf(a)
+      const right = valueOf(b)
+      if (left == null && right == null) return 0
+      if (left == null) return 1
+      if (right == null) return -1
+      const comparison = String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: 'base' })
+      return comparison * dir
+    })
+  }
+  return { all: items, items: selected, customColumns }
 }
 
 const urlScope = (req) => String(req.query.scope || 'filtered')
@@ -188,7 +223,7 @@ function facets(rows) {
 
 router.get('/', async (req, res, next) => {
   try {
-    const { all, items } = await collect(req)
+    const { all, items, customColumns } = await collect(req)
     const page = Math.max(1, Number(req.query.page) || 1)
     const pageSize = Math.min(500, Math.max(5, Number(req.query.pageSize) || 50))
     const start = (page - 1) * pageSize
@@ -200,32 +235,70 @@ router.get('/', async (req, res, next) => {
       pageSize,
       facets: facets(all),
       fields: HARDWARE_FIELDS.map((field) => ({ key: field.key, label: field.label, type: field.type || 'text' })),
+      customColumns,
     })
   } catch (error) {
     next(error)
   }
 })
 
+/** Every export column: the 22 stored Hardware fields followed by the custom
+ * columns, in the order they appear in the table. */
+const allExportColumns = (customColumns) => [
+  ...HARDWARE_FIELDS.map((field) => ({ key: field.key, label: field.label, type: field.type || 'text' })),
+  ...customColumns.map((column) => ({ key: `custom|${column.key}`, label: column.label, type: column.type })),
+]
+
+function exportColumnsFor(customColumns, requestedKeys) {
+  const all = allExportColumns(customColumns)
+  if (!requestedKeys?.length) return all
+  const byKey = new Map(all.map((column) => [column.key, column]))
+  const picked = []
+  for (const key of requestedKeys) {
+    const column = byKey.get(key) || byKey.get(`custom|${key}`)
+    if (column && !picked.includes(column)) picked.push(column)
+  }
+  if (!picked.length) throw new HttpError(422, 'Choose at least one Hardware column to download')
+  if (picked.length > 200) throw new HttpError(422, 'Download at most 200 Hardware columns at a time')
+  return picked
+}
+
+const exportValue = (item, column) =>
+  column.key.startsWith('custom|') ? item.custom?.[column.key.slice(7)] ?? null : item[column.key] ?? null
+
+function excelCell(value, type) {
+  if (value == null) return ''
+  if (type === 'number' || type === 'currency' || type === 'percentage') {
+    const number = Number(value)
+    if (Number.isFinite(number)) return number
+  }
+  return value
+}
+
 router.get('/export', async (req, res, next) => {
   try {
-    const { items } = await collect(req)
+    // scope=all ignores the current filters; filtered and selection do not.
+    const { items, customColumns } = await collect(req, { applyFilters: urlScope(req) !== 'all' })
     if (!items.length) throw new HttpError(404, 'No Hardware records match the current selection or search')
     const format = String(req.query.format || 'xlsx').toLowerCase()
     if (!['xlsx', 'pdf'].includes(format)) throw new HttpError(422, 'Choose Excel (.xlsx) or PDF (.pdf)')
-    const headers = HARDWARE_FIELDS.map((field) => field.label)
-    const rowsData = items.map((item) => HARDWARE_FIELDS.map((field) => item[field.key] ?? ''))
+    const requested = req.query.columnKeys == null ? null : listValue(req.query.columnKeys)
+    if (requested && !requested.length) throw new HttpError(422, 'Choose at least one Hardware column to download')
+    const columns = exportColumnsFor(customColumns, requested)
     const stamp = new Date().toISOString().slice(0, 10)
 
     if (format === 'pdf') {
-      const buffer = await hardwarePdfReport(items)
+      const buffer = await hardwarePdfReport(items, columns)
       res.set('Content-Type', 'application/pdf')
       res.set('Content-Disposition', `attachment; filename="Hardware_Report_${stamp}.pdf"`)
       res.set('X-Record-Count', String(items.length))
       return res.send(buffer)
     }
 
+    const headers = columns.map((column) => column.label)
+    const rowsData = items.map((item) => columns.map((column) => excelCell(exportValue(item, column), column.type)))
     const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rowsData])
-    worksheet['!cols'] = HARDWARE_FIELDS.map((field) => ({ wch: Math.min(40, Math.max(12, field.label.length + 4)) }))
+    worksheet['!cols'] = columns.map((column) => ({ wch: Math.min(48, Math.max(12, column.label.length + 6)) }))
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Hardware')
     const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
@@ -238,14 +311,117 @@ router.get('/export', async (req, res, next) => {
   }
 })
 
+/**
+ * A report of Budget records that were probably created from a Hardware
+ * workbook by the old cross-module import. Nothing is deleted: the rows are
+ * listed with their original values so an administrator can reconcile them.
+ */
+router.get('/isolation-report', async (req, res, next) => {
+  try {
+    const hardware = await query('SELECT asset_id, serial FROM hardware_assets')
+    const keys = new Set()
+    hardware.forEach((row) => {
+      if (row.asset_id) keys.add(String(row.asset_id).toLowerCase())
+      if (row.serial) keys.add(String(row.serial).toLowerCase())
+    })
+    const assessments = await query(
+      'SELECT id, asset_id, serial, project_id, department, source, import_id, created_at FROM assessments',
+    )
+    const suspects = assessments.filter((row) =>
+      [row.asset_id, row.serial].some((value) => value && keys.has(String(value).toLowerCase())),
+    )
+    res.json({
+      hardwareRecords: hardware.length,
+      budgetRecords: assessments.length,
+      suspects: suspects.map((row) => ({
+        id: row.id,
+        assetId: row.asset_id,
+        serial: row.serial,
+        projectId: row.project_id,
+        department: row.department,
+        source: row.source,
+        importId: row.import_id,
+        createdAt: row.created_at,
+      })),
+      note: 'These Budget rows share an Asset Tag or Serial Number with a Hardware record. They are not removed automatically.',
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.post('/bulk-delete', requireWrite, async (req, res, next) => {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))]
+    if (!ids.length) throw new HttpError(422, 'Select at least one Hardware record')
+    if (ids.length > 500) throw new HttpError(422, 'Delete at most 500 Hardware records at a time')
+    const placeholders = ids.map(() => '?').join(', ')
+    const rows = await query(`SELECT * FROM hardware_assets WHERE id IN (${placeholders})`, ids)
+    if (!rows.length) throw new HttpError(404, 'No Hardware records matched the selection')
+    const now = new Date().toISOString()
+    await tx(async (scoped) => {
+      for (const row of rows) {
+        await recordDeletion(scoped, 'hardware', row, req.user)
+        await scoped.query('DELETE FROM hardware_assets WHERE id = ?', [row.id])
+      }
+      await writeAudit(scoped, {
+        module: 'hardware',
+        recordId: null,
+        action: 'bulk-delete',
+        label: `${rows.length} Hardware records`,
+        user: req.user,
+        changes: [{ field: 'deleted', label: 'Records moved to Recycle Bin', from: null, to: rows.length }],
+      })
+    })
+    res.json({ deleted: rows.length, ids: rows.map((row) => row.id), at: now })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.get('/:id/pdf', async (req, res, next) => {
   try {
     const row = await one(`${selectSql} WHERE id = ?`, [req.params.id])
     if (!row) throw new HttpError(404, 'Hardware record not found')
     const item = shape(row)
-    const buffer = await hardwarePdfRecord(item)
+    const [columns, values] = await Promise.all([
+      listCustomColumns('hardware'),
+      customValuesForRecord(item.id, 'hardware'),
+    ])
+    const buffer = await hardwarePdfRecord(item, columns, values)
     res.set('Content-Type', 'application/pdf')
     res.set('Content-Disposition', `attachment; filename="Hardware_${String(item.assetTag || item.id).replace(/[^A-Za-z0-9_-]+/g, '_')}.pdf"`)
+    res.send(buffer)
+  } catch (error) {
+    next(error)
+  }
+})
+
+/** Individual Hardware record as Excel, matching the SAM single-record export. */
+router.get('/:id/excel', async (req, res, next) => {
+  try {
+    const row = await one(`${selectSql} WHERE id = ?`, [req.params.id])
+    if (!row) throw new HttpError(404, 'Hardware record not found')
+    const item = shape(row)
+    const customColumns = await listCustomColumns('hardware')
+    const customValues = await customValuesForRecord(item.id, 'hardware')
+    const columns = allExportColumns(customColumns)
+    const headers = columns.map((column) => column.label)
+    const values = columns.map((column) =>
+      excelCell(
+        column.key.startsWith('custom|') ? customValues[column.key.slice(7)] : item[column.key],
+        column.type,
+      ),
+    )
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, values])
+    worksheet['!cols'] = columns.map((column) => ({ wch: Math.min(48, Math.max(14, column.label.length + 6)) }))
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Hardware')
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
+    const identifier = String(item.assetTag || item.serialNumber || item.id).replace(/[^A-Za-z0-9_-]+/g, '_')
+    res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.set('Content-Disposition', `attachment; filename="Hardware_${identifier}.xlsx"`)
+    res.set('X-Record-Count', '1')
     res.send(buffer)
   } catch (error) {
     next(error)
@@ -256,11 +432,23 @@ router.get('/:id', async (req, res, next) => {
   try {
     const row = await one(`${selectSql} WHERE id = ?`, [req.params.id])
     if (!row) throw new HttpError(404, 'Hardware record not found')
-    res.json({ item: shape(row) })
+    const item = shape(row)
+    const [columns, custom] = await Promise.all([
+      listCustomColumns('hardware'),
+      customValuesForRecord(item.id, 'hardware'),
+    ])
+    res.json({ item: { ...item, custom }, customColumns: columns })
   } catch (error) {
     next(error)
   }
 })
+
+async function shapedWithCustom(id) {
+  const row = await one(`${selectSql} WHERE id = ?`, [id])
+  const item = shape(row)
+  item.custom = await customValuesForRecord(id, 'hardware')
+  return item
+}
 
 const duplicateError = (existing) =>
   new HttpError(409, `A hardware record with this Asset Tag or Serial Number already exists (${existing.asset_id || existing.serial})`)
@@ -294,8 +482,12 @@ router.post('/', requireWrite, async (req, res, next) => {
         user: req.user,
         changes: [{ field: 'assetTag', label: 'Asset Tag', from: null, to: record.asset_id }],
       })
+      // Custom values belong to this record only; an invalid value rolls the
+      // whole insert back instead of storing a half-saved record.
+      const saved = await saveCustomValues(scoped, id, req.body?.custom, req.user, 'hardware')
+      if (saved.errors.length) throw new HttpError(422, saved.errors.join('. '))
     })
-    res.status(201).json({ item: shape(await one(`${selectSql} WHERE id = ?`, [id])) })
+    res.status(201).json({ item: await shapedWithCustom(id) })
   } catch (error) {
     next(error)
   }
@@ -337,8 +529,10 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
         user: req.user,
         changes,
       })
+      const saved = await saveCustomValues(scoped, existing.id, req.body?.custom, req.user, 'hardware')
+      if (saved.errors.length) throw new HttpError(422, saved.errors.join('. '))
     })
-    res.json({ item: shape(await one(`${selectSql} WHERE id = ?`, [existing.id])) })
+    res.json({ item: await shapedWithCustom(existing.id) })
   } catch (error) {
     next(error)
   }
@@ -553,9 +747,12 @@ router.post('/import', requireWrite, upload.single('file'), async (req, res, nex
 
 /* --------------------------------------------------------------------- PDF */
 
-async function hardwarePdfRecord(item) {
+async function hardwarePdfRecord(item, customColumns = [], customValues = {}) {
   preparePdf()
   const detail = HARDWARE_FIELDS.map((field) => [field.label, oneLine(item[field.key], '—')])
+  for (const column of customColumns) {
+    detail.push([column.label, oneLine(customValues[column.key], '—')])
+  }
   const doc = corporateDocument({
     title: item.assetTag || item.serialNumber || 'Hardware record',
     subtitle: [item.modelDisplayName || item.model, item.serialNumber ? `Serial ${item.serialNumber}` : ''].filter(Boolean).join(' · ') || 'Hardware component',
@@ -569,29 +766,20 @@ async function hardwarePdfRecord(item) {
   return pdfMake.createPdf(doc).getBuffer()
 }
 
-async function hardwarePdfReport(items) {
+async function hardwarePdfReport(items, columns = []) {
   preparePdf()
-  const compact = [
-    ['assetTag', 'Asset Tag', 55],
-    ['modelCategory', 'Category', 58],
-    ['assignedTo', 'Assigned To', 75],
-    ['serialNumber', 'Serial Number', 72],
-    ['department', 'Department', 62],
-    ['location', 'Location', 62],
-    ['installStatus', 'Status', 50],
-    ['vendor', 'Vendor', 55],
-    ['warrantyExpiration', 'Warranty', 52],
-  ]
+  const width = Math.max(24, Math.floor(515 / Math.max(1, columns.length)))
+  const tableColumns = columns.map((column) => ({ label: column.label, width }))
   const rows = items.map((item) =>
-    compact.map(([key]) => ({
-      text: String(item[key] ?? '—').slice(0, 60),
-      fontSize: 7,
-      color: key === 'assetTag' ? BRAND : undefined,
+    columns.map((column) => ({
+      text: String(exportValue(item, column) ?? '—').slice(0, 60),
+      fontSize: columns.length > 12 ? 6 : 7,
+      color: column.key === 'assetTag' ? BRAND : undefined,
     })),
   )
   const doc = corporateDocument({
     title: 'Hardware register',
-    subtitle: `${items.length} component${items.length === 1 ? '' : 's'}`,
+    subtitle: `${items.length} component${items.length === 1 ? '' : 's'} · ${columns.length} column${columns.length === 1 ? '' : 's'}`,
     subject: 'Hardware component register',
     docType: 'Hardware report',
     recordLabel: 'Hardware register',
@@ -599,10 +787,7 @@ async function hardwarePdfReport(items) {
     footerNote: 'Hardware register report',
     content: [
       { text: 'Summary', fontSize: 9, color: MUTED, margin: [0, 0, 0, 6] },
-      dataTable(
-        compact.map(([, label, width]) => ({ label, width })),
-        rows,
-      ),
+      dataTable(tableColumns, rows),
     ],
   })
   return pdfMake.createPdf(doc).getBuffer()

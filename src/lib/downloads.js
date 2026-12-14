@@ -112,6 +112,35 @@ export function downloadSoftwareColumns(columnKeys, format = 'xlsx', filters = {
   return downloadSoftwareRecords(format, filters, keys)
 }
 
+/**
+ * Hardware exports. The server builds the workbook or PDF from the register, so
+ * the file always matches the stored records and never contains Budget or SAM
+ * rows. `scope=all` ignores the current filters.
+ */
+export function downloadHardwareRecords(format, filters = {}, columnKeys = null, { ids = [], scope = 'filtered' } = {}) {
+  const params = new URLSearchParams({ format, scope: ids.length ? 'selection' : scope })
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== '' && value != null) params.set(key, String(value))
+  })
+  if (columnKeys?.length) params.set('columnKeys', columnKeys.join(','))
+  if (ids.length) params.set('ids', ids.join(','))
+  return downloadBlob(`/hardware/export?${params.toString()}`, {
+    fallback: `Hardware_Records.${format}`,
+  })
+}
+
+export function downloadHardwareColumns(columnKeys, format = 'xlsx', filters = {}) {
+  const keys = [...new Set(columnKeys.filter((key) => typeof key === 'string' && key))]
+  if (!keys.length) throw new Error('Select at least one Hardware column to download')
+  return downloadHardwareRecords(format, filters, keys)
+}
+
+export function downloadHardwareRecord(recordId, format = 'pdf') {
+  return downloadBlob(`/hardware/${recordId}/${format === 'xlsx' ? 'excel' : 'pdf'}`, {
+    fallback: `Hardware_Record.${format === 'xlsx' ? 'xlsx' : 'pdf'}`,
+  })
+}
+
 export function downloadBudgetColumn(columnKey, { ids = [], search = '' } = {}) {
   return downloadBudgetColumns([columnKey], { ids, search })
 }

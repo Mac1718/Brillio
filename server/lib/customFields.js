@@ -4,6 +4,7 @@ import { HttpError } from './http.js'
 import { cleanText, isoDate, parseAssessmentDate, parseNumber } from './validate.js'
 import { normalizeHeader } from '../../src/lib/fields.js'
 import { BUDGET_RESERVED_LABELS } from '../../src/lib/budgetSheetColumns.js'
+import { HARDWARE_FIELDS } from '../../src/lib/hardwareFields.js'
 
 /**
  * Custom columns are stored as metadata plus typed values, never as SQL
@@ -36,7 +37,7 @@ export function shapeCustomColumn(row) {
     label: row.label,
     type: row.type,
     // Budget and SAM fields are all optional, including custom columns.
-    required: ['assessments', 'software'].includes(module) ? false : Boolean(Number(row.required)),
+    required: ['assessments', 'software', 'hardware'].includes(module) ? false : Boolean(Number(row.required)),
     options: row.options ? JSON.parse(row.options) : [],
     defaultValue: row.default_value,
     position: Number(row.position || 0),
@@ -65,7 +66,7 @@ function normaliseDefinition(input, { existing = null } = {}) {
   }
 
   const module = String(existing?.module || input?.module || 'assessments')
-  const required = ['assessments', 'software'].includes(module)
+  const required = ['assessments', 'software', 'hardware'].includes(module)
     ? 0
     : input?.required === true || input?.required === 'true' || input?.required === 1
       ? 1
@@ -131,6 +132,9 @@ const RESERVED_LABELS = {
   software: new Set(
     ['Software Name', 'Software Vendor', 'Software Status', 'Purchase Date', 'Expire Date'].map(normalizeHeader),
   ),
+  // A custom Hardware column cannot reuse one of the 22 standard headings; a
+  // duplicate label would print twice in the table and in every export.
+  hardware: new Set(HARDWARE_FIELDS.map((field) => normalizeHeader(field.label))),
 }
 
 async function assertLabelAvailable(module, label, exceptId = '') {

@@ -74,7 +74,16 @@ Permissions are enforced by middleware on every protected API route (`server/aut
 
 `assessment_year` and `assessment_quarter` are always computed from the record's **PO Date** on the server — never from the upload time, the record creation time, the PR Date or a "current quarter" default. Q1 = Jan–Mar, Q2 = Apr–Jun, Q3 = Jul–Sep, Q4 = Oct–Dec. A missing or unreadable PO Date fails validation with a per-row error; the row is not imported and no quarter is guessed. Reports, filters and dashboards derive the period from the stored PO Date, and records without one are excluded from quarterly/yearly totals and flagged in the UI.
 
-The Cost Q1–Q4, Total Budget FY, Spend FY, Savings and Excess fields are recorded amounts and are never recalculated from the PO Date.
+The Video Budget Sheet has exactly 24 approved columns: Department, Cost Type, Project ID, Project Name,
+Employee ID / GL, Category, Memo Header, Description, BAU, Vendor Name, Location, Remarks, PO #, PO Date,
+PR #, PR Date, Total Budget FY, Spend FY, Savings, Excess, Q1'26 A, Q2'26 A, Q3'26 F and Q4'26 F. Total Budget FY,
+Spend FY, Savings, Excess and every quarterly value are recorded amounts and are never recalculated from the
+PO Date. Older workbooks with generic "Cost Q1–Q4" headings lose those columns: their values are stored as
+year-wise quarters instead.
+
+The Annual Budget Control Center deducts the sum of Total Budget FY for the record's financial year from that
+year's initial budget. Quarterly values are never used for that deduction. Editing a record records only the
+difference, a deletion restores the amount, and re-importing the same Budget line changes nothing twice.
 
 ## Global vendor map and city resolution
 

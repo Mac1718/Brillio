@@ -169,7 +169,11 @@ test('quarterly imports stay year-specific through Budget, analytics and exports
 
   const source = await request('/api/assessments/source?pageSize=200')
   const dynamicLabels = source.data.columns.filter((column) => column.kind === 'period').map((column) => column.label)
-  assert.deepEqual(dynamicLabels, ["Q1'26 A", "Q2'26 A", "Q3'26 A", "Q1'27 F", "Q4'34 A", "Q2'42 A"])
+  // The four approved quarters always exist; other years follow their own
+  // columns. No generic Cost Q1-Q4 column is created.
+  assert.deepEqual(dynamicLabels, [
+    "Q1'26 A", "Q2'26 A", "Q3'26 A", "Q3'26 F", "Q4'26 F", "Q1'27 F", "Q4'34 A", "Q2'42 A",
+  ])
   assert.equal(dynamicLabels.some((label) => /^Cost Q[1-4]$/.test(label)), false)
   const sourceRecord = source.data.items.find((item) => item.projectId === projectId)
   const q1Column = source.data.columns.find((column) => column.label === "Q1'26 A" && column.kind === 'period')
@@ -182,18 +186,29 @@ test('quarterly imports stay year-specific through Budget, analytics and exports
   const budgetRows = XLSX.utils.sheet_to_json(XLSX.read(budget.buffer, { type: 'buffer' }).Sheets.Budget, { header: 1, defval: '' })
   const budgetHeaders = budgetRows[0].map((cell) => String(cell).trim())
   assert.equal(budgetRows.length, 2)
-  assert.equal(budgetHeaders.includes('Cost - Q1'), true)
+  assert.equal(budgetHeaders.includes('Cost - Q1'), false)
+  assert.equal(budgetHeaders.includes('Total of Q1-Q4'), false)
+  // The approved quarters come first, in their approved order.
+  assert.deepEqual(budgetHeaders.slice(0, 24), [
+    'Department', 'Cost Type', 'Project ID', 'Project Name', 'Employee ID / GL', 'Category',
+    'Memo Header', 'Description', 'BAU', 'Vendor Name', 'Location', 'Remarks',
+    'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
+    "Q1'26 A", "Q2'26 A", "Q3'26 F", "Q4'26 F",
+  ])
   for (const label of dynamicLabels) assert.ok(budgetHeaders.includes(label))
   assert.equal(budgetRows[1][budgetHeaders.indexOf("Q1'26 A")], 11)
   assert.equal(budgetRows[1][budgetHeaders.indexOf("Q1'27 F")], 111)
-  assert.equal(budgetRows[1][budgetHeaders.indexOf('Cost - Q1')], 11)
-  assert.equal(budgetRows[1][budgetHeaders.indexOf('Cost - Q2')], 22)
-  assert.equal(budgetRows[1][budgetHeaders.indexOf('Total of Q1-Q4')], 33)
 
   const full = await download(`/api/excel/export?scope=selection&ids=${id}`)
   assert.equal(full.response.status, 200)
   const fullBook = XLSX.read(full.buffer, { type: 'buffer' })
   const fullHeaders = XLSX.utils.sheet_to_json(fullBook.Sheets['Consolidated Data'], { header: 1, defval: '' })[0]
   assert.equal(fullHeaders.includes('Cost Q1'), false)
-  for (const label of dynamicLabels) assert.ok(fullHeaders.includes(label))
+  // The consolidated export lists the quarters that carry data; the Budget
+  // sheet export above always lists all four approved quarters.
+  for (const label of dynamicLabels) {
+    const column = source.data.columns.find((entry) => entry.kind === 'period' && entry.label === label)
+    if (sourceRecord.values[column.key] == null) continue
+    assert.ok(fullHeaders.includes(label), `Missing ${label} in the consolidated export`)
+  }
 })
