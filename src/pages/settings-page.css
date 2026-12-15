@@ -12,7 +12,7 @@
 .settings-page .card-header { padding:19px 20px 13px; border-bottom:1px solid var(--border); }
 .settings-page .card-header h3 { letter-spacing:-.02em; }
 .settings-page .field-label { color:var(--text-2); font-weight:700; }
-.settings-page .input { min-height:38px; }
+.settings-page .input { min-height:36px; }
 .settings-page .form-grid { row-gap:15px; }
 .settings-page .btn-primary { box-shadow:0 6px 14px rgba(52,120,246,.18); }
 .settings-danger-grid > .card { border-color:color-mix(in srgb,var(--red) 30%,var(--border)); }

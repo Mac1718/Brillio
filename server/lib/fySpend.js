@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { query } from '../db.js'
+import { classifyCostType } from './costType.js'
 
 export function financialYearStart(input) {
   const match = String(input || '').match(/(?:FY\s*)?(20\d{2})/i)
@@ -52,35 +53,87 @@ export async function dynamicFinancialYears() {
     .filter((year) => year != null))]
 }
 
-/** Reads one dynamic FY column, keyed by assessment id. */
+/** Reads one money value; blank or unreadable text is missing, not zero. */
+function parseSpend(value) {
+  if (value == null) return null
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  const text = String(value).trim()
+  if (!text) return null
+  const negative = /^\(.*\)$/.test(text)
+  const cleaned = text.replace(/[₹$,\s()]/g, '')
+  if (!cleaned || !/\d/.test(cleaned)) return null
+  const numeric = Number(cleaned)
+  if (!Number.isFinite(numeric)) return null
+  return negative ? -numeric : numeric
+}
+
+/**
+ * Annual spend per record for one financial year.
+ *
+ * The `FY'26 F` column is stored as a year-wise period (kind 'fy'). It is the
+ * first source for the deduction, so its value is used as-is and never mixed
+ * with Spend FY, Total Budget FY or the quarterly columns. When a record has
+ * no FY period value, the year's dynamic FY column (for example "FY 26") is
+ * used, matching older workbooks. Quarter amounts are never added here, so the
+ * same money is never counted twice.
+ *
+ * Cost Type is classified with the same function as the rest of the app, so a
+ * CAPEX row only ever lands in CAPEX and an OPEX row only in OPEX.
+ */
 export async function financialYearSpendByRecord(year, recordIds = null, costType = null) {
-  const column = await yearColumn(year)
-  if (!column) return {}
-  let filter = ''
-  // Excel commonly contains values such as " opex ", "Operating Expense" or
-  // "CAPEX- spend". Keep the database filter aligned with classifyCostType so
-  // the same imported row is included in exactly one budget bucket.
-  if (costType) filter += ` AND CASE
-    WHEN UPPER(REPLACE(REPLACE(REPLACE(COALESCE(a.cost_type, ''), ' ', ''), '_', ''), '-', '')) IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE', 'CAPITALEXP', 'CAPEXSPEND') THEN 'CAPEX'
-    WHEN UPPER(REPLACE(REPLACE(REPLACE(COALESCE(a.cost_type, ''), ' ', ''), '_', ''), '-', '')) IN ('OPEX', 'OPERATING', 'OPERATIONAL', 'OPERATINGEXPENSE', 'OPERATINGEXPENDITURE', 'OPERATIONALEXPENDITURE', 'REVENUE', 'OPEXSPEND') THEN 'OPEX'
-    ELSE 'UNCLASSIFIED'
-  END = ?`
-  if (Array.isArray(recordIds)) {
-    if (!recordIds.length) return {}
-    filter += ` AND cv.record_id IN (${recordIds.map(() => '?').join(', ')})`
-  }
-  const rows = await query(
-    `SELECT cv.record_id, cv.value FROM custom_values cv
-     JOIN assessments a ON a.id = cv.record_id
-     WHERE cv.column_id = ?${filter}`,
-    [column.id, ...(costType ? [String(costType).toUpperCase()] : []), ...(Array.isArray(recordIds) ? recordIds : [])],
+  const numericYear = Number(year)
+  if (!Number.isInteger(numericYear)) return {}
+  if (Array.isArray(recordIds) && !recordIds.length) return {}
+  const ids = Array.isArray(recordIds) ? recordIds : null
+  const wantedType = costType ? String(costType).toUpperCase() : null
+
+  const idClause = ids ? ` AND a.id IN (${ids.map(() => '?').join(', ')})` : ''
+  const assessmentRows = await query(
+    `SELECT a.id, a.cost_type FROM assessments a WHERE 1 = 1${idClause}`,
+    ids || [],
   )
-  const result = {}
-  rows.forEach((row) => {
-    const text = String(row.value ?? '').trim()
-    const numeric = Number(text.replace(/[₹$,\s]/g, ''))
-    if (Number.isFinite(numeric)) result[row.record_id] = numeric
+  const allowed = new Set()
+  assessmentRows.forEach((row) => {
+    const bucket = classifyCostType(row.cost_type)
+    if (wantedType && bucket !== wantedType) return
+    allowed.add(row.id)
   })
+  if (!allowed.size) return {}
+
+  const result = {}
+
+  // 1. The FY'XX F period column for this financial year.
+  const fyIdClause = ids ? ` AND p.record_id IN (${ids.map(() => '?').join(', ')})` : ''
+  const fyRows = await query(
+    `SELECT p.record_id, p.amount FROM assessment_periods p
+     WHERE p.kind = 'fy' AND p.year = ?${fyIdClause}`,
+    [numericYear, ...(ids || [])],
+  )
+  fyRows.forEach((row) => {
+    if (!allowed.has(row.record_id)) return
+    const amount = parseSpend(row.amount)
+    if (amount == null) return
+    result[row.record_id] = (result[row.record_id] || 0) + amount
+  })
+
+  // 2. Fallback: the year's dynamic FY custom column when no FY period exists.
+  const column = await yearColumn(numericYear)
+  if (column) {
+    const customIdClause = ids ? ` AND cv.record_id IN (${ids.map(() => '?').join(', ')})` : ''
+    const rows = await query(
+      `SELECT cv.record_id, cv.value FROM custom_values cv
+       WHERE cv.column_id = ?${customIdClause}`,
+      [column.id, ...(ids || [])],
+    )
+    rows.forEach((row) => {
+      if (!allowed.has(row.record_id)) return
+      if (Object.prototype.hasOwnProperty.call(result, row.record_id)) return
+      const amount = parseSpend(row.value)
+      if (amount == null) return
+      result[row.record_id] = amount
+    })
+  }
+
   return result
 }
 

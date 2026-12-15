@@ -968,6 +968,32 @@ const migrations = [
     id: '027_dynamic_fy_spend_columns',
     run: async () => migrateLegacySpendFy(),
   },
+  {
+    // clear-data used to delete assessments while leaving their year-wise
+    // periods behind. Those orphan rows held old FY'26 F values and could
+    // pollute any period sum, so remove only rows that belong to no live
+    // record and no recoverable recycle-bin snapshot.
+    id: '028_cleanup_orphan_periods',
+    run: async () => {
+      await exec(`
+        DELETE FROM assessment_periods
+        WHERE record_id NOT IN (SELECT id FROM assessments)
+          AND record_id NOT IN (
+            SELECT record_id FROM recycle_bin
+            WHERE module = 'assessments' AND record_id IS NOT NULL
+          )
+      `)
+      await exec(`
+        DELETE FROM custom_values
+        WHERE record_id NOT IN (SELECT id FROM assessments)
+          AND record_id NOT IN (SELECT id FROM hardware_assets)
+          AND record_id NOT IN (SELECT id FROM software_assets)
+          AND record_id NOT IN (
+            SELECT record_id FROM recycle_bin WHERE record_id IS NOT NULL
+          )
+      `)
+    },
+  },
 ]
 
 export async function migrate() {

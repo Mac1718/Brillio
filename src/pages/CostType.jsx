@@ -44,6 +44,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
 
   const [year, setYear] = useState('')
   const [summary, setSummary] = useState(null)
+  const [annualSummary, setAnnualSummary] = useState(null)
   const [records, setRecords] = useState([])
   const [columns, setColumns] = useState([])
   const [loading, setLoading] = useState(true)
@@ -63,6 +64,13 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
       setSummary(data)
       setRecords(list.items)
       setColumns(fields.items || [])
+      const targetYear = year || data.filters?.year
+      let budget = null
+      if (targetYear) {
+        const fy = `FY ${targetYear}-${String(Number(targetYear) + 1).slice(-2)}`
+        budget = await api.get(`/budget/summary${toQueryString({ financialYear: fy, costType: type })}`).catch(() => null)
+      }
+      setAnnualSummary(budget)
       if (!year && data.filters?.year) setYear(String(data.filters.year))
     } catch (err) {
       setError(err.message)
@@ -101,24 +109,48 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
     [summary],
   )
 
+  // Annual budget, spend and remaining always come from the persisted annual
+  // budget summary for this Cost Type. An unconfigured annual budget is 0, so
+  // remaining is 0 minus FY spend instead of an unrelated Total Budget FY sum.
+  const hasAnnualBudget = Boolean(annualSummary)
+  const spendValue = hasAnnualBudget
+    ? Number(annualSummary?.totalExpenditure ?? annualSummary?.totalAllocations) || 0
+    : Number(totals?.spend) || 0
+  const budgetValue = hasAnnualBudget ? Number(annualSummary?.initialAmount) || 0 : Number(totals?.budget) || 0
+  const remainingValue = hasAnnualBudget
+    ? Number(annualSummary?.availableBudget) || 0
+    : budgetValue - spendValue
+  const utilizationValue = budgetValue > 0 ? Math.min(100, Math.max(0, (spendValue / budgetValue) * 100)) : 0
+
   const cards = useMemo(() => {
-    if (!totals) return []
     const list = [
-      { key: 'budget', label: `${label} budget`, value: totals.budget, tone: 'brand', icon: Wallet, basis: 'Total Budget FY' },
-      { key: 'spend', label: `${label} spend`, value: totals.spend, tone: 'blue', icon: TrendingUp, basis: `FY ${String(year || '').slice(-2)} column` },
-      { key: 'savings', label: `${label} savings`, value: totals.savings, tone: 'green', icon: PiggyBank, basis: 'Savings' },
-      { key: 'excess', label: `${label} excess`, value: totals.excess, tone: 'amber', icon: Scale, basis: 'Excess' },
+      {
+        key: 'budget',
+        label: `${label} annual budget`,
+        value: budgetValue,
+        tone: 'brand',
+        icon: Wallet,
+        basis: hasAnnualBudget ? `Annual budget · ${periodLabel}` : 'Total Budget FY',
+        show: hasAnnualBudget || (coverage.budget || 0) > 0,
+      },
+      {
+        key: 'spend',
+        label: `${label} spend`,
+        value: spendValue,
+        tone: 'blue',
+        icon: TrendingUp,
+        basis: hasAnnualBudget ? `Total actual spend · ${periodLabel}` : `FY ${String(year || '').slice(-2)} column`,
+        show: (coverage.spend || 0) > 0 || spendValue > 0,
+      },
+      { key: 'savings', label: `${label} savings`, value: totals?.savings, tone: 'green', icon: PiggyBank, basis: 'Savings', show: (coverage.savings || 0) > 0 },
+      { key: 'excess', label: `${label} excess`, value: totals?.excess, tone: 'amber', icon: Scale, basis: 'Excess', show: (coverage.excess || 0) > 0 },
     ]
-    return list.filter((card) => (coverage[card.key] || 0) > 0)
-  }, [totals, coverage, label])
+    return totals ? list.filter((card) => card.show) : []
+  }, [totals, coverage, label, year, budgetValue, spendValue, hasAnnualBudget, periodLabel])
 
   const hasQuarterly = (coverage.cost || 0) > 0
   const hasDepartment = byDepartment.length > 0
   const hasProject = byProject.length > 0
-  const budgetValue = Number(totals?.budget) || 0
-  const spendValue = Number(totals?.spend) || 0
-  const remainingValue = budgetValue - spendValue
-  const utilizationValue = budgetValue > 0 ? Math.min(100, Math.max(0, (spendValue / budgetValue) * 100)) : 0
 
   const exportExcel = async () => {
     setBusy(true)
@@ -178,9 +210,9 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
 
       {totals?.records ? (
         <div className="cost-management-summary" aria-label={`${label} financial summary`}>
-          <div className="cost-summary-item budget"><span>Total budget</span><strong>{formatCurrency(budgetValue, currency, true)}</strong><small>{coverage.budget || 0} recorded values</small></div>
-          <div className="cost-summary-item spend"><span>FY expenditure</span><strong>{formatCurrency(spendValue, currency, true)}</strong><small>{coverage.spend || 0} records with spend</small></div>
-          <div className="cost-summary-item remaining"><span>Remaining variance</span><strong>{formatCurrency(remainingValue, currency, true)}</strong><small>{utilizationValue.toFixed(1)}% of budget spent</small></div>
+          <div className="cost-summary-item budget"><span>{hasAnnualBudget ? 'Annual budget' : 'Total budget'}</span><strong>{formatCurrency(budgetValue, currency, true)}</strong><small>{hasAnnualBudget ? periodLabel : `${coverage.budget || 0} recorded values`}</small></div>
+          <div className="cost-summary-item spend"><span>Total actual spend</span><strong>{formatCurrency(spendValue, currency, true)}</strong><small>{hasAnnualBudget ? `${periodLabel} · FY spend` : `${coverage.spend || 0} records with spend`}</small></div>
+          <div className="cost-summary-item remaining"><span>Remaining budget</span><strong>{formatCurrency(remainingValue, currency, true)}</strong><small>{utilizationValue.toFixed(1)}% of budget spent</small></div>
           <div className="cost-summary-item records"><span>Records in scope</span><strong>{totals.records}</strong><small>{periodLabel}</small></div>
         </div>
       ) : null}
@@ -245,7 +277,11 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
                   value={formatCurrency(card.value, currency, true)}
                   tone={card.tone}
                   icon={card.icon}
-                  foot={`Sum of ${card.basis} · ${coverage[card.key]} record${coverage[card.key] === 1 ? '' : 's'}`}
+                  foot={card.key === 'budget' && hasAnnualBudget
+                    ? card.basis
+                    : card.key === 'spend' && hasAnnualBudget
+                      ? card.basis
+                      : `Sum of ${card.basis} · ${coverage[card.key]} record${coverage[card.key] === 1 ? '' : 's'}`}
                 />
               ))}
             </div>

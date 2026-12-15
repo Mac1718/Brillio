@@ -37,6 +37,12 @@ router.post('/clear-data', async (req, res, next) => {
         ...(await scoped.query('SELECT storage_key FROM stored_files')).map((row) => row.storage_key),
         ...(await scoped.query('SELECT stored_path FROM imports')).map((row) => row.stored_path),
       ].filter(Boolean)
+      // Year-wise periods and custom values are keyed by record id, not by a
+      // foreign key. Remove them with the records so a later import cannot see
+      // stale FY'26 F values that no longer belong to any assessment.
+      await scoped.query('DELETE FROM assessment_periods')
+      await scoped.query('DELETE FROM custom_values WHERE record_id IN (SELECT id FROM assessments)')
+      await scoped.query("DELETE FROM recycle_bin WHERE module = 'assessments'")
       await scoped.query('DELETE FROM stored_files')
       await scoped.query('DELETE FROM import_sheets')
       await scoped.query('DELETE FROM imports')

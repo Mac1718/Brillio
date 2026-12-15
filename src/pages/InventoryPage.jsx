@@ -117,13 +117,6 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
 
   return (
     <div className="fade-in">
-      <PageHeader
-        className="budget-page-header"
-        title="Budget"
-        description={`Budget for “${dataset.fileName}” · ${dataset.sheetName}. Standard Budget columns appear first, followed by supported custom fields and year-wise quarter columns. Missing values display as “-”.`}
-        actions={null}
-      />
-
       <div className="budget-type-tabs" role="tablist" aria-label="Budget type">
         {['CAPEX', 'OPEX'].map((type) => (
           <button key={type} type="button" role="tab" aria-selected={budgetType === type} className={budgetType === type ? 'active' : ''} onClick={() => { setBudgetType(type); setSelectedIds(new Set()); setCreating(false) }}>
@@ -137,6 +130,13 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
       <div className="budget-annual-stack">
         <BudgetControlCenter costType={budgetType} notify={notify} onChanged={afterChange} refreshKey={refreshKey} />
       </div>
+
+      <PageHeader
+        className="budget-page-header mt-4"
+        title="Budget"
+        description={`Budget for “${dataset.fileName}” · ${dataset.sheetName}. Standard Budget columns appear first, followed by supported custom fields and year-wise quarter columns. Missing values display as “-”.`}
+        actions={null}
+      />
 
       <div className="budget-records-toolbar budget-header-actions">
         <div className="budget-view-tabs" role="tablist" aria-label="Budget view">

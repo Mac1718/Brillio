@@ -403,6 +403,7 @@ export default function SourceRecordsTable({
       {error ? <div className="p-4 text-[12.5px]" style={{ color: 'var(--red)' }}>{error}</div> : null}
 
       {!error ? (
+        <>
         <div
           ref={tableScrollRef}
           className="source-table-wrap"
@@ -442,7 +443,7 @@ export default function SourceRecordsTable({
                     </span>
                   </th>
                 ))}
-                <th className="text-right">Actions</th>
+                <th className="text-right source-actions">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -470,7 +471,7 @@ export default function SourceRecordsTable({
                       </td>
                     )
                   })}
-                  <td className="text-right">
+                  <td className="text-right source-actions">
                     <span className="inline-flex items-center justify-end gap-1">
                       <button type="button" className="btn btn-sm btn-primary" onClick={saveDraft} disabled={savingDraft}>
                         {savingDraft ? 'Saving…' : 'Save row'}
@@ -519,7 +520,7 @@ export default function SourceRecordsTable({
                       </td>
                     )
                   })}
-                  <td className="text-right" onClick={(event) => event.stopPropagation()}>
+                  <td className="text-right source-actions" onClick={(event) => event.stopPropagation()}>
                     <span className="inline-flex items-center justify-end gap-1">
                       <button
                         type="button"
@@ -543,24 +544,21 @@ export default function SourceRecordsTable({
                   </td>
                 </tr>
               ))}
-              {!loading && !state.items.length && !creating ? (
-                <tr>
-                  <td colSpan={displayColumns.length + 3} className="py-10 text-center">
-                    <p className="text-[13px] font-medium">{term ? 'No records match this search' : 'No budget records yet'}</p>
-                    <p className="mt-1 text-[11.5px] faint">
-                      {term ? 'Clear the search to see every record.' : 'Add a row here or import a register in Excel Center to populate the supported Budget Sheet columns.'}
-                    </p>
-                  </td>
-                </tr>
-              ) : null}
-              {loading && !state.items.length ? (
-                <tr>
-                  <td colSpan={displayColumns.length + 3} className="py-8 text-center text-[12px] faint">Loading records…</td>
-                </tr>
-              ) : null}
             </tbody>
           </table>
         </div>
+        {!loading && !state.items.length && !creating ? (
+          <div className="source-empty-state" role="status">
+            <p className="text-[13px] font-semibold">{term ? 'No records match this search' : 'No budget records yet'}</p>
+            <p className="text-[11.5px] faint">
+              {term ? 'Clear the search to see every record.' : 'Add a row here or import a register in Excel Center to populate the supported Budget Sheet columns.'}
+            </p>
+          </div>
+        ) : null}
+        {loading && !state.items.length ? (
+          <div className="source-empty-state source-loading" role="status">Loading records…</div>
+        ) : null}
+        </>
       ) : null}
 
       <div className="budget-records-footer">

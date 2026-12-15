@@ -76,6 +76,7 @@ function normalizeAnalyticsPayload(payload) {
 export default function Analytics({ refreshKey = 0, settings }) {
   const [filters, setFilters] = useState({ year: '', quarter: '', status: '', vendorId: '', city: '', department: '', projectId: '', category: '', costType: '' })
   const [data, setData] = useState(null)
+  const [annualBudget, setAnnualBudget] = useState(null)
   const [meta, setMeta] = useState({ vendors: [], cities: [], years: [], departments: [], projects: [], categories: [], costTypes: [] })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -93,6 +94,16 @@ export default function Analytics({ refreshKey = 0, settings }) {
     try {
       const response = await api.get(`/analytics${toQueryString(filters)}`)
       setData(normalizeAnalyticsPayload(response))
+      const budgetYear = filters.year || response.activeYear
+      const requestedType = String(filters.costType || '').toUpperCase()
+      const costType = ['CAPEX', 'OPEX'].includes(requestedType) ? requestedType : null
+      if (budgetYear && !filters.quarter && (!requestedType || costType)) {
+        const fy = `FY ${budgetYear}-${String(Number(budgetYear) + 1).slice(-2)}`
+        const budget = await api.get(`/budget/summary${toQueryString({ financialYear: fy, ...(costType ? { costType } : {}) })}`).catch(() => null)
+        setAnnualBudget(budget)
+      } else {
+        setAnnualBudget(null)
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -128,8 +139,19 @@ export default function Analytics({ refreshKey = 0, settings }) {
 
   const financial = data?.financial
   const currency = settings?.currency || 'INR'
-  const spendShare = financial?.totals?.budget
-    ? Math.round((financial.totals.spend / financial.totals.budget) * 100)
+  // A loaded annual budget summary is authoritative even when nothing was
+  // configured yet: annual budget is 0 and remaining is 0 minus actual spend.
+  const hasAnnualBudget = Boolean(annualBudget)
+  const annualBudgetValue = hasAnnualBudget ? Number(annualBudget?.initialAmount) || 0 : Number(financial?.totals?.budget) || 0
+  const annualSpendValue = hasAnnualBudget
+    ? Number(annualBudget?.totalExpenditure ?? annualBudget?.totalAllocations) || 0
+    : Number(financial?.totals?.spend) || 0
+  const annualRemainingValue = hasAnnualBudget
+    ? Number(annualBudget?.availableBudget) || 0
+    : annualBudgetValue - annualSpendValue
+  const hasBudgetFigure = financial?.hasFinancialData || hasAnnualBudget
+  const spendShare = annualBudgetValue
+    ? Math.round((annualSpendValue / annualBudgetValue) * 100)
     : null
   const financialGroups = [
     { title: 'Department-wise Financials', rows: financial?.byDepartment || [] },
@@ -164,9 +186,9 @@ export default function Analytics({ refreshKey = 0, settings }) {
 
       <div className="analytics-snapshot" aria-label="Analytics financial snapshot">
         <div><span>Assessments</span><strong>{totals?.total || 0}</strong><small>{hasFiltered ? 'Matching current filters' : 'Awaiting records'}</small></div>
-        <div className="budget"><span>Annual budget</span><strong>{financial?.hasFinancialData ? formatCurrency(financial.totals.budget, currency, true) : '—'}</strong><small>{financial?.hasFinancialData ? 'Recorded budget values' : 'No budget data'}</small></div>
-        <div className="spend"><span>Expenditure</span><strong>{financial?.hasFinancialData ? formatCurrency(financial.totals.spend, currency, true) : '—'}</strong><small>{spendShare == null ? 'No spend data' : `${spendShare}% of budget`}</small></div>
-        <div className="variance"><span>Variance</span><strong>{financial?.hasFinancialData ? formatCurrency(financial.totals.budget - financial.totals.spend, currency, true) : '—'}</strong><small>{financial?.hasFinancialData ? 'Budget less expenditure' : 'No variance data'}</small></div>
+        <div className="budget"><span>Annual budget</span><strong>{hasBudgetFigure ? formatCurrency(annualBudgetValue, currency, true) : '—'}</strong><small>{hasAnnualBudget ? (annualBudget?.configured ? 'Configured annual budget' : 'Annual budget not configured') : financial?.hasFinancialData ? 'Recorded budget values' : 'No budget data'}</small></div>
+        <div className="spend"><span>Actual spend</span><strong>{hasBudgetFigure ? formatCurrency(annualSpendValue, currency, true) : '—'}</strong><small>{spendShare == null ? 'No spend data' : `${spendShare}% of budget`}</small></div>
+        <div className="variance"><span>Remaining budget</span><strong>{hasBudgetFigure ? formatCurrency(annualRemainingValue, currency, true) : '—'}</strong><small>{hasAnnualBudget ? 'Annual budget less actual spend' : financial?.hasFinancialData ? 'Budget less expenditure' : 'No variance data'}</small></div>
       </div>
 
       <Card className="analytics-filter-card mb-4">
@@ -398,8 +420,8 @@ export default function Analytics({ refreshKey = 0, settings }) {
                   foot={`Actual ${formatCurrency(financial.totals.costTotal, currency, true)} · Forecast ${formatCurrency(financial.totals.forecastTotal, currency, true)}`}
                 />
                 <KpiCard
-                  label={`FY ${String(filters.year || data.activeYear || '').slice(-2)} expenditure`}
-                  value={formatCurrency(financial.totals.spend, currency, true)}
+                  label={`FY ${String(filters.year || data.activeYear || '').slice(-2)} actual spend`}
+                  value={formatCurrency(annualSpendValue, currency, true)}
                   tone="green"
                   icon={TrendingUp}
                   foot={spendShare != null ? `${spendShare}% of budget` : 'No budget recorded'}

@@ -33,7 +33,11 @@ export function toAmount(value) {
       ? cleaned.replace(/\./g, '').replace(/,/g, '.')
       : cleaned.replace(/,/g, '')
   } else if (cleaned.includes(',')) {
-    cleaned = /^-?\d{1,3}(,\d{3})+$/.test(cleaned) ? cleaned.replace(/,/g, '') : cleaned.replace(/,/g, '.')
+    // Plain thousands (1,234,567) and Indian grouping (1,16,000) are whole
+    // numbers; anything else treats the comma as a decimal separator.
+    cleaned = /^-?\d{1,3}(,\d{3})+$/.test(cleaned) || /^-?\d{1,2}(,\d{2})*,\d{3}$/.test(cleaned)
+      ? cleaned.replace(/,/g, '')
+      : cleaned.replace(/,/g, '.')
   }
   const number = Number(cleaned)
   if (!Number.isFinite(number)) return null
