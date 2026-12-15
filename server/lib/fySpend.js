@@ -11,7 +11,7 @@ export function financialYearSpendLabel(year) {
 }
 
 export function financialYearLabelStart(label) {
-  const match = String(label || '').trim().match(/^FY\s*['’]?\s*(\d{2}|\d{4})(?:\s*[-–/]\s*\d{2,4})?$/i)
+  const match = String(label || '').trim().match(/^FY\s*['’]?\s*(\d{2}|\d{4})(?:\s*[-–/]\s*\d{2,4})?(?:\s*[AF])?$/i)
   if (!match) return null
   const raw = Number(match[1])
   return match[1].length === 2 ? 2000 + raw : raw
@@ -53,19 +53,27 @@ export async function dynamicFinancialYears() {
 }
 
 /** Reads one dynamic FY column, keyed by assessment id. */
-export async function financialYearSpendByRecord(year, recordIds = null) {
+export async function financialYearSpendByRecord(year, recordIds = null, costType = null) {
   const column = await yearColumn(year)
   if (!column) return {}
   let filter = ''
+  // Excel commonly contains values such as " opex ", "Operating Expense" or
+  // "CAPEX- spend". Keep the database filter aligned with classifyCostType so
+  // the same imported row is included in exactly one budget bucket.
+  if (costType) filter += ` AND CASE
+    WHEN UPPER(REPLACE(REPLACE(REPLACE(COALESCE(a.cost_type, ''), ' ', ''), '_', ''), '-', '')) IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE', 'CAPITALEXP', 'CAPEXSPEND') THEN 'CAPEX'
+    WHEN UPPER(REPLACE(REPLACE(REPLACE(COALESCE(a.cost_type, ''), ' ', ''), '_', ''), '-', '')) IN ('OPEX', 'OPERATING', 'OPERATIONAL', 'OPERATINGEXPENSE', 'OPERATINGEXPENDITURE', 'OPERATIONALEXPENDITURE', 'REVENUE', 'OPEXSPEND') THEN 'OPEX'
+    ELSE 'UNCLASSIFIED'
+  END = ?`
   if (Array.isArray(recordIds)) {
     if (!recordIds.length) return {}
-    filter = ` AND cv.record_id IN (${recordIds.map(() => '?').join(', ')})`
+    filter += ` AND cv.record_id IN (${recordIds.map(() => '?').join(', ')})`
   }
   const rows = await query(
     `SELECT cv.record_id, cv.value FROM custom_values cv
      JOIN assessments a ON a.id = cv.record_id
      WHERE cv.column_id = ?${filter}`,
-    [column.id, ...(Array.isArray(recordIds) ? recordIds : [])],
+    [column.id, ...(costType ? [String(costType).toUpperCase()] : []), ...(Array.isArray(recordIds) ? recordIds : [])],
   )
   const result = {}
   rows.forEach((row) => {
@@ -76,8 +84,8 @@ export async function financialYearSpendByRecord(year, recordIds = null) {
   return result
 }
 
-export async function totalFinancialYearSpend(year) {
-  const values = await financialYearSpendByRecord(year)
+export async function totalFinancialYearSpend(year, costType = null) {
+  const values = await financialYearSpendByRecord(year, null, costType)
   return Math.round(Object.values(values).reduce((total, amount) => total + amount, 0) * 100) / 100
 }
 

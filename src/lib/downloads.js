@@ -75,8 +75,9 @@ const addBudgetFilters = (params, filters) => {
   if (hasBudgetFilters(filters)) params.set('columnFilters', JSON.stringify(filters))
 }
 
-export function downloadBudgetExcel(scope, { ids = [], search = '', columnFilters = {} } = {}) {
+export function downloadBudgetExcel(scope, { ids = [], search = '', columnFilters = {}, costType = '' } = {}) {
   const params = new URLSearchParams({ download: 'all', format: 'xlsx' })
+  if (costType) params.set('costType', costType)
   if (scope === 'selected') {
     if (!ids.length) throw new Error('Select at least one Budget record to export')
     params.set('ids', ids.join(','))
@@ -89,8 +90,9 @@ export function downloadBudgetExcel(scope, { ids = [], search = '', columnFilter
   return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: 'Application_Budget_Data.xlsx' })
 }
 
-export function downloadBudgetSource(format, { search = '', columnFilters = {} } = {}) {
+export function downloadBudgetSource(format, { search = '', columnFilters = {}, costType = '' } = {}) {
   const params = new URLSearchParams({ download: 'all', format })
+  if (costType) params.set('costType', costType)
   if (search) params.set('search', search)
   addBudgetFilters(params, columnFilters)
   return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: `Application_Budget_Data.${format}` })
@@ -152,10 +154,11 @@ export function downloadBudgetColumn(columnKey, { ids = [], search = '', columnF
   return downloadBudgetColumns([columnKey], { ids, search, columnFilters })
 }
 
-export function downloadBudgetColumns(columnKeys, { ids = [], search = '', columnFilters = {} } = {}) {
+export function downloadBudgetColumns(columnKeys, { ids = [], search = '', columnFilters = {}, costType = '' } = {}) {
   const keys = [...new Set(columnKeys.filter((key) => typeof key === 'string' && key))]
   if (!keys.length) throw new Error('Select at least one Budget column to download')
   const params = new URLSearchParams({ download: 'column', columnKeys: keys.join(',') })
+  if (costType) params.set('costType', costType)
   if (ids.length) params.set('ids', ids.join(','))
   if (search) params.set('search', search)
   addBudgetFilters(params, columnFilters)

@@ -22,12 +22,13 @@ import {
   downloadTemplate,
 } from '../lib/exporter'
 import { formatCurrency, formatDate } from '../lib/format'
+import './admin-sections.css'
 import { ASSET_FIELDS } from '../lib/fields'
 
 export default function Reports({ assets, dataset, settings, tickets, notify, navigate }) {
   if (!dataset) {
     return (
-      <div className="fade-in">
+      <div className="budget-admin-section reports-section fade-in">
         <PageHeader title="Reports" description="Export and print the analysis generated from your uploaded workbook." />
         <EmptyState
           icon={FileText}
@@ -114,7 +115,7 @@ export default function Reports({ assets, dataset, settings, tickets, notify, na
   ]
 
   return (
-    <div className="fade-in">
+    <div className="budget-admin-section reports-section fade-in">
       <PageHeader
         title="Reports &amp; Export"
         description="Everything on this page is calculated from the active dataset. Download workbooks or print the dashboard for review."

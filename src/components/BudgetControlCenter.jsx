@@ -72,69 +72,35 @@ const PARTICLES = [
   { left: '47%', top: '52%', delay: '-10s', dur: '19s', dx: '30px', tone: 'gold' },
 ]
 
-function Ring({ summary }) {
+function AllocationPanel({ summary }) {
   const initial = Number(summary?.initialAmount) || 0
   const allocated = Math.max(0, Number(summary?.totalExpenditure ?? summary?.totalAllocations) || 0)
   const available = Math.max(0, Number(summary?.availableBudget) || 0)
   const total = Math.max(initial, allocated + available, 1)
   const allocFraction = Math.min(1, allocated / total)
   const availFraction = Math.min(1 - allocFraction, available / total)
-  const utilization = summary?.utilizationPercent
-  const r = 86
-  const c = 2 * Math.PI * r
-  const allocLen = allocFraction * c
-  const availLen = availFraction * c
-  const pctDisplay = useCountUp(utilization ?? 0)
+  const utilization = Math.max(0, Math.min(100, Number(summary?.utilizationPercent) || 0))
+  const pctDisplay = useCountUp(utilization)
+  const allocatedPct = Math.round(allocFraction * 1000) / 10
+  const availablePct = Math.round(availFraction * 1000) / 10
 
   return (
-    <div className="abc-ring-wrap">
-      <div className="abc-ring-halo" aria-hidden="true" />
-      <svg className="abc-ring" viewBox="0 0 200 200" role="img" aria-label={`${utilization ?? 0}% of the annual budget is allocated`}>
-        <defs>
-          <linearGradient id="abcGradBlue" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#7aa2ff" />
-            <stop offset="55%" stopColor="#2f6bff" />
-            <stop offset="100%" stopColor="#1b3fbf" />
-          </linearGradient>
-          <linearGradient id="abcGradGreen" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#8af7b6" />
-            <stop offset="55%" stopColor="#1fc876" />
-            <stop offset="100%" stopColor="#0d9a56" />
-          </linearGradient>
-        </defs>
-
-        <circle cx="100" cy="100" r={96} fill="none" strokeWidth="1" className="abc-ring-track-fine" />
-        <circle cx="100" cy="100" r={r} fill="none" strokeWidth="13" className="abc-ring-track" />
-
-        <circle
-          cx="100" cy="100" r={r} fill="none" strokeWidth="13"
-          className="abc-ring-seg alloc"
-          strokeDasharray={`${allocLen} ${c - allocLen}`}
-          strokeDashoffset="0"
-        />
-        <circle
-          cx="100" cy="100" r={r} fill="none" strokeWidth="13"
-          className="abc-ring-seg avail"
-          strokeDasharray={`${availLen} ${c - availLen}`}
-          strokeDashoffset={-allocLen}
-        />
-
-        <circle r="3.6" cx="100" cy={100 - r} className="abc-ring-flow" />
-        <circle r="2.4" cx="100" cy={100 + r} className="abc-ring-flow green" />
-
-        <circle cx="100" cy="100" r={70} fill="none" strokeWidth="1" className="abc-ring-track-fine" />
-      </svg>
-
-      <div className="abc-ring-center">
-        <span className="abc-ring-label">Utilization</span>
-        <span className="abc-ring-pct">{Math.round(pctDisplay)}<span style={{ fontSize: '0.5em', opacity: 0.6 }}>%</span></span>
-        <span className="abc-ring-note">of the annual budget allocated</span>
-        <span className="abc-ring-avail">Available {money(available)}</span>
+    <div className="abc-allocation-panel" role="img" aria-label={`Utilization ${Math.round(utilization)} percent. Allocated ${money(allocated)}, available ${money(available)}.`}>
+      <div className="abc-allocation-heading">
+        <div>
+          <span className="abc-allocation-kicker">Utilization</span>
+          <strong>{Math.round(pctDisplay)}%</strong>
+          <p>of the annual budget allocated</p>
+        </div>
+        <div className="abc-allocation-available"><span>Available budget</span><strong>{money(available)}</strong></div>
       </div>
-
-      <div className="abc-legend" style={{ position: 'absolute', bottom: '-4px', left: 0, right: 0 }}>
-        <span className="abc-legend-item"><i className="abc-legend-dot" style={{ background: '#2f6bff' }} /> Allocated</span>
-        <span className="abc-legend-item"><i className="abc-legend-dot" style={{ background: '#1fc876' }} /> Available</span>
+      <div className="abc-allocation-track" aria-hidden="true">
+        <span className="allocated" style={{ width: `${allocFraction * 100}%` }} />
+        <span className="available" style={{ width: `${availFraction * 100}%` }} />
+      </div>
+      <div className="abc-allocation-summary">
+        <div className="allocated"><span><i /> Allocated Budget</span><strong>{money(allocated)}</strong><small>{allocatedPct}% of total budget</small></div>
+        <div className="available"><span><i /> Available Budget</span><strong>{money(available)}</strong><small>{availablePct}% of total budget</small></div>
       </div>
     </div>
   )
@@ -142,13 +108,14 @@ function Ring({ summary }) {
 
 function Metric({ label, value, icon: Icon, color, soft, foot }) {
   const display = useCountUp(value)
+  const tone = label.toLowerCase().replace(/[^a-z]+/g, '-')
   return (
-    <div className="abc-metric" style={{ '--m-color': color, '--m-soft': soft }}>
+    <div className={`abc-metric abc-metric-${tone}`} style={{ '--m-color': color, '--m-soft': soft }}>
       <div className="abc-metric-top">
         <span className="abc-metric-label">{label}</span>
-        <span className="abc-metric-icon"><Icon size={14} strokeWidth={1.9} /></span>
+        <span className="abc-metric-icon" aria-hidden="true"><Icon size={15} strokeWidth={1.9} /></span>
       </div>
-      <div className="abc-metric-value">{money(display)}</div>
+      <div className="abc-metric-value" title={money(value)}>{money(display)}</div>
       {foot ? <div className="abc-metric-foot">{foot}</div> : null}
     </div>
   )
@@ -156,11 +123,12 @@ function Metric({ label, value, icon: Icon, color, soft, foot }) {
 
 function PercentMetric({ label, value, icon: Icon, color, soft, foot }) {
   const display = useCountUp(value)
+  const tone = label.toLowerCase().replace(/[^a-z]+/g, '-')
   return (
-    <div className="abc-metric" style={{ '--m-color': color, '--m-soft': soft }}>
+    <div className={`abc-metric abc-metric-${tone}`} style={{ '--m-color': color, '--m-soft': soft }}>
       <div className="abc-metric-top">
         <span className="abc-metric-label">{label}</span>
-        <span className="abc-metric-icon"><Icon size={14} strokeWidth={1.9} /></span>
+        <span className="abc-metric-icon" aria-hidden="true"><Icon size={15} strokeWidth={1.9} /></span>
       </div>
       <div className="abc-metric-value">{Math.round(display)}%</div>
       {foot ? <div className="abc-metric-foot">{foot}</div> : null}
@@ -168,7 +136,7 @@ function PercentMetric({ label, value, icon: Icon, color, soft, foot }) {
   )
 }
 
-export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0 }) {
+export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0, costType = null }) {
   const { user, isAdmin } = useAuth()
   const [years, setYears] = useState([])
   const [fy, setFy] = useState('')
@@ -208,14 +176,14 @@ export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0 
     setLoading(true)
     setError('')
     try {
-      const data = await api.get(`/budget/summary?financialYear=${encodeURIComponent(year)}`)
+      const data = await api.get(`/budget/summary?financialYear=${encodeURIComponent(year)}${costType ? `&costType=${costType}` : ''}`)
       if (requestId === summaryRequestRef.current) setSummary(data)
     } catch (err) {
       if (requestId === summaryRequestRef.current) setError(err.message)
     } finally {
       if (requestId === summaryRequestRef.current) setLoading(false)
     }
-  }, [fy])
+  }, [fy, costType])
 
   useEffect(() => { loadYears() }, [loadYears])
   useEffect(() => { if (fy) loadSummary(fy) }, [fy, loadSummary, refreshKey])
@@ -287,6 +255,7 @@ export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0 
         : operation === 'addition' ? '/budget/funds/add' : '/budget/funds/deduct'
       const data = await api.post(endpoint, {
         financialYear: fy,
+        costType,
         ...(operation === 'configure' ? { initialAmount: amountNumber } : { amount: amountNumber }),
         reason: form.reason,
         reference: form.reference,
@@ -315,7 +284,7 @@ export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0 
   const initialDisplay = useCountUp(initial)
 
   return (
-    <section className="abc-shell fade-in" aria-label="Executive Annual Budget Control Center">
+    <section className={`abc-shell abc-${costType === 'OPEX' ? 'opex' : costType === 'CAPEX' ? 'capex' : 'combined'} fade-in`} aria-label={`${costType || 'Executive'} Annual Budget Control Center`}>
       <div className="abc-grid" aria-hidden="true" />
       <div className="abc-aurora" aria-hidden="true" />
       <div className="abc-particles" aria-hidden="true">
@@ -332,7 +301,7 @@ export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0 
         <div className="abc-head">
           <div>
             <span className="abc-eyebrow"><i className="abc-live-dot" /> Live financial position</span>
-            <h2 className="abc-title">Executive Annual Budget Control Center</h2>
+            <h2 className="abc-title">{costType === 'CAPEX' ? 'CAPEX Annual Budget' : costType === 'OPEX' ? 'OPEX Manual Budget' : 'Executive Annual Budget Control Center'}</h2>
           </div>
           <div className="abc-toolbar">
             <label className="sr-only" htmlFor="abc-fy">Financial year</label>
@@ -357,33 +326,35 @@ export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0 
         {error ? <div className="mt-3 text-[12px]" style={{ color: 'var(--red)' }}>{error}</div> : null}
 
         <div className="abc-hero">
-          <div className="abc-hero-copy">
+          <div className="abc-hero-copy abc-hero-panel">
             <div className="abc-hero-label">Total Annual Budget · {fy}</div>
             <div className="abc-hero-amount" title="Initial annual budget for this financial year">
               {money(initialDisplay).replace('₹', '₹ ')}
             </div>
             <div className="abc-hero-sub">
               <span className="abc-util-pill"><TrendingUp size={12} /> {utilization}% utilized</span>
-              <span>Available <strong style={{ color: 'var(--text)' }}>{money(available)}</strong></span>
-              <span className="faint">Expenditure {money(allocated)}</span>
+            </div>
+            <div className="abc-hero-stat-grid">
+              <div className="abc-hero-stat available"><span>Available Budget</span><strong>{money(available)}</strong><small>Remaining balance</small></div>
+              <div className="abc-hero-stat expenditure"><span>Total Expenditure</span><strong>{money(allocated)}</strong><small>Allocated this year</small></div>
             </div>
           </div>
 
-          <div>
-            <Ring summary={summary} />
+          <div className="abc-hero-chart abc-hero-panel">
+            <AllocationPanel summary={summary} />
           </div>
         </div>
 
         <div className="abc-metrics abc-metrics-four">
           <Metric label="Total Annual Budget" value={initial} icon={Wallet} color="#c9a227" soft="rgba(201,162,39,0.16)" foot={`Baseline for ${fy}`} />
           <Metric label="Available Budget" value={available} icon={Banknote} color="#14b866" soft="rgba(20,184,102,0.14)" foot="Remaining after allocations" />
-          <Metric label="Total Expenditure" value={allocated} icon={TrendingUp} color="#2f6bff" soft="rgba(47,107,255,0.14)" foot={`${utilization}% of baseline`} />
+          <Metric label="Spent / Allocated" value={allocated} icon={TrendingUp} color="#2f6bff" soft="rgba(47,107,255,0.14)" foot={`${utilization}% of baseline`} />
           <PercentMetric label="Utilization" value={utilization} icon={Sparkles} color="#7c5cff" soft="rgba(124,92,255,0.14)" foot="Share of the baseline allocated" />
         </div>
-        <div className="abc-hero-sub" aria-label="Annual budget adjustments">
-          <span>Additional funds <strong style={{ color: 'var(--text)' }}>{money(summary?.additions)}</strong></span>
-          <span>Manual deductions <strong style={{ color: 'var(--text)' }}>{money(summary?.deductions)}</strong></span>
-          <span>FY expenditure <strong style={{ color: 'var(--text)' }}>{money(allocated)}</strong></span>
+        <div className="abc-adjustments" aria-label="Annual budget adjustments">
+          <div><span>Additional funds</span><strong>{money(summary?.additions)}</strong></div>
+          <div><span>Manual deductions</span><strong>{money(summary?.deductions)}</strong></div>
+          <div><span>FY expenditure</span><strong>{money(allocated)}</strong></div>
         </div>
 
         <div className="abc-compare">

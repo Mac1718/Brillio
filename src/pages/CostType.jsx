@@ -8,6 +8,7 @@ import { api, toQueryString } from '../lib/api'
 import { downloadBlob } from '../lib/downloads'
 import { formatCurrency } from '../lib/format'
 import { useAuth } from '../auth/AuthContext'
+import './cost-type.css'
 
 const chartTooltip = {
   contentStyle: { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 11.5, color: 'var(--text)' },
@@ -114,6 +115,10 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
   const hasQuarterly = (coverage.cost || 0) > 0
   const hasDepartment = byDepartment.length > 0
   const hasProject = byProject.length > 0
+  const budgetValue = Number(totals?.budget) || 0
+  const spendValue = Number(totals?.spend) || 0
+  const remainingValue = budgetValue - spendValue
+  const utilizationValue = budgetValue > 0 ? Math.min(100, Math.max(0, (spendValue / budgetValue) * 100)) : 0
 
   const exportExcel = async () => {
     setBusy(true)
@@ -150,7 +155,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
   }
 
   return (
-    <div className="fade-in">
+    <div className={`cost-management-page ${isCapex ? 'cost-management-capex' : 'cost-management-opex'} fade-in`}>
       <PageHeader
         title={`${label} Management`}
         description={`${isCapex ? 'Capital' : 'Operating'} expenditure, segregated from the files imported at Assessment Records. Every figure is a sum of an Excel column on those records; nothing is uploaded or estimated here.`}
@@ -162,7 +167,25 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
         }
       />
 
-      <Card className="mb-4">
+      <section className="cost-management-hero" aria-label={`${label} management summary`}>
+        <div className="cost-management-hero-copy">
+          <span className="cost-management-kicker"><i /> {isCapex ? 'Capital investment desk' : 'Operating expense desk'}</span>
+          <h1>{label} <em>management</em></h1>
+          <p>Monitor recorded {isCapex ? 'capital investment' : 'operating expenditure'} by period, project and department.</p>
+        </div>
+        <div className="cost-management-hero-period"><span>Reporting period</span><strong>{periodLabel}</strong><small>{loading ? 'Syncing records…' : `${totals?.records || 0} records in scope`}</small></div>
+      </section>
+
+      {totals?.records ? (
+        <div className="cost-management-summary" aria-label={`${label} financial summary`}>
+          <div className="cost-summary-item budget"><span>Total budget</span><strong>{formatCurrency(budgetValue, currency, true)}</strong><small>{coverage.budget || 0} recorded values</small></div>
+          <div className="cost-summary-item spend"><span>FY expenditure</span><strong>{formatCurrency(spendValue, currency, true)}</strong><small>{coverage.spend || 0} records with spend</small></div>
+          <div className="cost-summary-item remaining"><span>Remaining variance</span><strong>{formatCurrency(remainingValue, currency, true)}</strong><small>{utilizationValue.toFixed(1)}% of budget spent</small></div>
+          <div className="cost-summary-item records"><span>Records in scope</span><strong>{totals.records}</strong><small>{periodLabel}</small></div>
+        </div>
+      ) : null}
+
+      <Card className="cost-management-toolbar mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3 p-3">
           <div className="flex items-center gap-2 text-[12px] muted">
             <span>Financial year</span>
@@ -214,7 +237,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
       {totals?.records ? (
         <>
           {cards.length ? (
-            <div className={`grid gap-3 sm:grid-cols-2 ${cards.length >= 4 ? 'xl:grid-cols-4' : cards.length === 3 ? 'xl:grid-cols-3' : ''}`}>
+            <div className={`cost-management-kpis grid gap-3 sm:grid-cols-2 ${cards.length >= 4 ? 'xl:grid-cols-4' : cards.length === 3 ? 'xl:grid-cols-3' : ''}`}>
               {cards.map((card) => (
                 <KpiCard
                   key={card.key}
@@ -290,7 +313,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
             {label} transactions · {periodLabel}
           </SectionTitle>
 
-          <Card>
+          <Card className="cost-register-card">
             <div className="table-scroll">
               <table className="data-table">
                 <thead>

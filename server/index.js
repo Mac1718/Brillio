@@ -27,7 +27,6 @@ import budgetRoutes from './routes/budget.js'
 import customFieldRoutes from './routes/customFields.js'
 import auditRoutes from './routes/audit.js'
 import filesRoutes from './routes/files.js'
-import hardwareRoutes from './routes/hardware.js'
 import { cleanupExpired } from './lib/recycleBin.js'
 import { checkStorage } from './lib/storage.js'
 
@@ -132,26 +131,6 @@ app.get('/api/health/ready', async (req, res) => {
 })
 
 app.use('/api/auth', authRoutes)
-// Engineer sessions are restricted at the API boundary, independently of the
-// SPA navigation. Authentication/profile endpoints stay available; business
-// APIs are limited to Hardware and Hardware custom-column management.
-app.use('/api', (req, res, next) => {
-  const businessApi = [
-    '/users', '/assessments', '/vendors', '/analytics', '/dataset', '/software', '/admin', '/hardware',
-    '/recycle-bin', '/exports', '/excel', '/financial', '/budget', '/custom-fields', '/audit', '/files',
-  ]
-  if (!businessApi.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) return next()
-  return authenticate(req, res, () => {
-    if (req.user.role !== 'engineer') return next()
-    if (req.path === '/hardware' || req.path.startsWith('/hardware/')) return next()
-    if (req.path === '/custom-fields' || req.path.startsWith('/custom-fields/')) {
-      if (req.method === 'GET' && String(req.query.module || '') === 'hardware') return next()
-      if (req.method === 'POST' && String(req.body?.module || '') === 'hardware') return next()
-      if (['PATCH', 'DELETE'].includes(req.method)) return next()
-    }
-    return res.status(403).json({ error: 'Engineers can access Hardware & Components only' })
-  })
-})
 app.use('/api/users', userRoutes)
 app.use('/api/assessments', assessmentRoutes)
 app.use('/api/vendors', vendorRoutes)
@@ -167,7 +146,6 @@ app.use('/api/budget', budgetRoutes)
 app.use('/api/custom-fields', customFieldRoutes)
 app.use('/api/audit', auditRoutes)
 app.use('/api/files', filesRoutes)
-app.use('/api/hardware', hardwareRoutes)
 
 app.use('/api', (req, res) => {
   res.status(404).json({ error: `No API route for ${req.method} ${req.originalUrl}` })

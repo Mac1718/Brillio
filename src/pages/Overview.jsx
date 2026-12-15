@@ -16,6 +16,7 @@ import {
 } from '../lib/analytics'
 import { downloadTemplate } from '../lib/exporter'
 import { formatCurrency, formatDate } from '../lib/format'
+import './overview-page.css'
 
 export default function Overview({ assets, dataset, settings, navigate, onSelect }) {
   const [granularity, setGranularity] = useState('year')
@@ -31,7 +32,7 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
   const deptCost = costByDepartment(assets)
 
   return (
-    <div className="fade-in">
+    <div className="overview-page fade-in">
       <PageHeader
         title="Asset Overview"
         description={`${assets.length} assessed asset${assets.length === 1 ? '' : 's'} from “${dataset.fileName}”, calculated from stored records.`}
@@ -46,6 +47,11 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
           </>
         }
       />
+
+      <section className="overview-hero" aria-label="Overview snapshot">
+        <div><span className="overview-kicker">Estate intelligence <i /></span><h1>Asset <em>Overview</em></h1><p>One clear view of your recorded technology estate, financial position and allocation.</p></div>
+        <div className="overview-hero-stat"><span>Records in scope</span><strong>{assets.length}</strong><small>Updated {formatDate(dataset.importedAt)}</small></div>
+      </section>
 
       <KpiGrid assets={assets} dataset={dataset} settings={settings} />
 
@@ -81,7 +87,7 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
       </div>
 
       <SectionTitle>Purchase &amp; Allocation Trends</SectionTitle>
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="overview-trend-grid grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <ChartFrame
             title="Asset Purchase Analysis"
@@ -125,7 +131,7 @@ export default function Overview({ assets, dataset, settings, navigate, onSelect
       <SectionTitle>Highlights</SectionTitle>
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <Card className="overflow-hidden">
+          <Card className="overview-highlights-card overflow-hidden">
             <CardHeader
               title="Highest-Value Assets"
               subtitle="Ranked by recorded purchase price"
@@ -172,7 +178,7 @@ function Onboarding({ navigate, settings }) {
     { title: '3 · Analyse', text: 'KPIs, charts, and reports are generated from your saved records.' },
   ]
   return (
-    <div className="fade-in">
+    <div className="overview-page fade-in">
       <PageHeader
         title="Asset Overview"
         description="No assessment records available yet. Every statistic starts at zero and is calculated only from records you import or enter."

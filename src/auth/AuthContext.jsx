@@ -54,7 +54,7 @@ export function AuthProvider({ children }) {
       updateProfile,
       role: user?.role || null,
       isAdmin: user?.role === 'admin',
-      isEngineer: user?.role === 'engineer',
+      isEngineer: false,
       canWriteHardware: user?.role === 'admin' || user?.role === 'engineer',
       canWrite: user?.role === 'admin',
     }),

@@ -4,7 +4,7 @@ import { one, query, tx, getDialect } from '../db.js'
 import { authenticate, requireAdmin, verifyPassword, hashPassword } from '../auth.js'
 import { sendEmail, isEmailConfigured } from '../lib/mailer.js'
 import { HttpError } from '../lib/http.js'
-import { financialYearLabel, assessmentFinancialYear, computeSummary, totalAllocations, listFinancialYears, getConfig } from '../lib/budget.js'
+import { financialYearLabel, assessmentFinancialYear, computeSummary, totalAllocations, listFinancialYears, getConfig, normalizeBudgetType } from '../lib/budget.js'
 import { totalFinancialYearSpend } from '../lib/fySpend.js'
 
 const router = express.Router()
@@ -61,18 +61,19 @@ async function notifyManagers(transactionId, subject, body) {
   return { sent, failed, skipped }
 }
 
-async function lockedFinancialPosition(scoped, financialYear) {
+async function lockedFinancialPosition(scoped, financialYear, costType) {
   const suffix = getDialect() === 'postgres' ? ' FOR UPDATE' : ''
-  const configs = await scoped.query(`SELECT * FROM annual_budgets WHERE financial_year = ?${suffix}`, [financialYear])
+  const configs = await scoped.query(`SELECT * FROM annual_budgets WHERE financial_year = ? AND cost_type = ?${suffix}`, [financialYear, costType])
   const config = configs[0]
   if (!config) return null
   const startYear = Number(String(financialYear).match(/FY\s*(\d{4})/)?.[1])
-  const allocations = await totalFinancialYearSpend(startYear)
+  const allocations = await totalFinancialYearSpend(startYear, costType)
   const initial = num(config.initial_amount)
   const additions = num(config.additions)
   const deductions = num(config.deductions)
   return {
     config,
+    costType,
     available: money(initial + additions - deductions - allocations),
   }
 }
@@ -155,7 +156,10 @@ router.get('/summary', async (req, res, next) => {
   try {
     const fy = financialYearLabel(req.query.financialYear || req.query.year || req.query.fy)
     if (!fy) return res.status(422).json({ error: 'A valid financial year is required' })
-    const summary = await computeSummary(fy)
+    const requestedType = String(req.query.costType || '').toUpperCase()
+    const costType = ['CAPEX', 'OPEX'].includes(requestedType) ? requestedType : null
+    const summary = await computeSummary(fy, costType)
+    summary.costType = costType
     res.json(summary)
   } catch (error) {
     next(error)
@@ -169,6 +173,8 @@ router.get('/transactions', async (req, res, next) => {
     const clauses = []
     const params = []
     if (fy) { clauses.push('financial_year = ?'); params.push(fy) }
+    const transactionCostType = normalizeBudgetType(req.query.costType)
+    if (transactionCostType) { clauses.push('cost_type = ?'); params.push(transactionCostType) }
     if (req.query.type) { clauses.push('type = ?'); params.push(String(req.query.type)) }
     if (req.query.user) { clauses.push('(LOWER(user_name) LIKE ? OR LOWER(user_id) = ?)'); params.push(`%${String(req.query.user).toLowerCase()}%`, String(req.query.user).toLowerCase()) }
     if (req.query.from) { clauses.push('created_at >= ?'); params.push(String(req.query.from)) }
@@ -202,29 +208,30 @@ router.post('/configure', requireAdmin, async (req, res, next) => {
     const fy = financialYearLabel(body.financialYear || body.year || body.fy)
     if (!fy) return res.status(422).json({ error: 'A valid financial year is required' })
     const amount = num(body.initialAmount ?? body.amount)
+    const costType = normalizeBudgetType(body.costType, 'CAPEX')
     if (!Number.isFinite(Number(body.initialAmount ?? body.amount)) || amount < 0) return res.status(422).json({ error: 'Initial budget must be a valid non-negative number' })
     const user = await reauth(req, body)
     const now = new Date().toISOString()
-    const existing = await getConfig(fy)
+    const existing = await getConfig(fy, costType)
     const prevInitial = existing ? money(existing.initial_amount) : 0
     const difference = money(amount - prevInitial)
 
     await tx(async (scoped) => {
       if (existing) {
-        await scoped.query('UPDATE annual_budgets SET initial_amount = ?, updated_at = ?, configured_by = ? WHERE financial_year = ?', [amount, now, user.id, fy])
+        await scoped.query('UPDATE annual_budgets SET initial_amount = ?, updated_at = ?, configured_by = ? WHERE financial_year = ? AND cost_type = ?', [amount, now, user.id, fy, costType])
       } else {
         await scoped.query(
-          'INSERT INTO annual_budgets (id, financial_year, initial_amount, additions, deductions, currency, configured_by, configured_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?)',
-          [crypto.randomUUID(), fy, amount, body.currency || 'INR', user.id, now, now],
+          'INSERT INTO annual_budgets (id, financial_year, cost_type, initial_amount, additions, deductions, currency, configured_by, configured_at, updated_at) VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?)',
+          [crypto.randomUUID(), fy, costType, amount, body.currency || 'INR', user.id, now, now],
         )
       }
       const txId = crypto.randomUUID()
       await scoped.query(
         `INSERT INTO budget_transactions
-           (id, financial_year, type, amount, previous_value, new_value, difference, reason, reference, description, source, user_id, user_name, user_role, related_project, related_department, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, financial_year, cost_type, type, amount, previous_value, new_value, difference, reason, reference, description, source, user_id, user_name, user_role, related_project, related_department, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          txId, fy, existing ? 'budget_change' : 'configuration', difference, prevInitial, amount, difference,
+          txId, fy, costType, existing ? 'budget_change' : 'configuration', difference, prevInitial, amount, difference,
           body.reason || (existing ? 'Annual budget updated' : 'Initial annual budget configured'),
           body.reference || null, body.description || null, 'Configuration',
           user.id, user.name, user.role, body.relatedProject || null, body.relatedDepartment || null, now,
@@ -235,7 +242,7 @@ router.post('/configure', requireAdmin, async (req, res, next) => {
     })
 
     const txId = req._budgetTxId
-    const summary = await computeSummary(fy)
+    const summary = await computeSummary(fy, costType)
     const changeType = !existing ? 'Initial Configuration' : difference >= 0 ? 'Budget Increase' : 'Budget Decrease'
     const subject = `Brillio – Annual Budget Updated | ${fy}`
     const text = `Hello Manager,\n\nThe Annual Budget Control Center has been updated.\n\nChange Details:\n\nFinancial Year: ${fy}\n\nPrevious Annual Budget: ${formatMoney(prevInitial)}\n\nUpdated Annual Budget: ${formatMoney(amount)}\n\nChange Type: ${changeType}\n\nAmount Changed: ${difference >= 0 ? '+' : ''}${formatMoney(difference)}\n\nUpdated Available Budget: ${formatMoney(summary.availableBudget)}\n\nReason: ${body.reason || (existing ? 'Annual budget updated' : 'Initial annual budget configured')}\n\nModified By: ${user.name}\n\nDate & Time: ${now}\n\nPlease review the updated budget in the Brillio IT Asset Management application.\n\nRegards,\nBrillio IT Asset Management System`
@@ -254,30 +261,31 @@ router.post('/funds/add', requireAdmin, async (req, res, next) => {
     const fy = financialYearLabel(body.financialYear || body.year || body.fy)
     if (!fy) return res.status(422).json({ error: 'A valid financial year is required' })
     const amount = num(body.amount)
+    const costType = normalizeBudgetType(body.costType, 'CAPEX')
     if (!Number.isFinite(Number(body.amount)) || amount <= 0) return res.status(422).json({ error: 'Amount must be a valid number greater than zero' })
     const user = await reauth(req, body)
     const now = new Date().toISOString()
     let txId
     await tx(async (scoped) => {
-      const position = await lockedFinancialPosition(scoped, fy)
+      const position = await lockedFinancialPosition(scoped, fy, costType)
       if (!position) throw new HttpError(404, 'Configure the annual budget for this financial year first')
       const prevAvailable = position.available
       const newAdditions = money(num(position.config.additions) + amount)
-      await scoped.query('UPDATE annual_budgets SET additions = ?, updated_at = ? WHERE financial_year = ?', [newAdditions, now, fy])
+      await scoped.query('UPDATE annual_budgets SET additions = ?, updated_at = ? WHERE financial_year = ? AND cost_type = ?', [newAdditions, now, fy, costType])
       txId = crypto.randomUUID()
       await scoped.query(
         `INSERT INTO budget_transactions
-           (id, financial_year, type, amount, previous_value, new_value, difference, reason, reference, description, source, user_id, user_name, user_role, related_project, related_department, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, financial_year, cost_type, type, amount, previous_value, new_value, difference, reason, reference, description, source, user_id, user_name, user_role, related_project, related_department, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          txId, fy, 'addition', amount, prevAvailable, money(prevAvailable + amount), amount,
+          txId, fy, costType, 'addition', amount, prevAvailable, money(prevAvailable + amount), amount,
           body.reason || 'Additional funds added', body.reference || null, body.description || null, 'Manual',
           user.id, user.name, user.role, body.relatedProject || null, body.relatedDepartment || null, now,
         ],
       )
     })
 
-    const summary = await computeSummary(fy)
+    const summary = await computeSummary(fy, costType)
     const subject = `Brillio – Annual Budget Updated | ${fy}`
     const text = `Hello Manager,\n\nThe Annual Budget Control Center has been updated.\n\nChange Details:\n\nFinancial Year: ${fy}\n\nChange Type: Funds Added\n\nAmount Changed: +${formatMoney(amount)}\n\nReason: ${body.reason || 'Additional funds added'}\n\nUpdated Available Budget: ${formatMoney(summary.availableBudget)}\n\nModified By: ${user.name}\n\nDate & Time: ${now}\n\nPlease review the updated budget in the Brillio IT Asset Management application.\n\nRegards,\nBrillio IT Asset Management System`
     const notifyResult = await notifyManagers(txId, subject, text)
@@ -294,31 +302,32 @@ router.post('/funds/deduct', requireAdmin, async (req, res, next) => {
     const fy = financialYearLabel(body.financialYear || body.year || body.fy)
     if (!fy) return res.status(422).json({ error: 'A valid financial year is required' })
     const amount = num(body.amount)
+    const costType = normalizeBudgetType(body.costType, 'CAPEX')
     if (!Number.isFinite(Number(body.amount)) || amount <= 0) return res.status(422).json({ error: 'Amount must be a valid number greater than zero' })
     const user = await reauth(req, body)
     const now = new Date().toISOString()
     let txId
     await tx(async (scoped) => {
-      const position = await lockedFinancialPosition(scoped, fy)
+      const position = await lockedFinancialPosition(scoped, fy, costType)
       if (!position) throw new HttpError(404, 'Configure the annual budget for this financial year first')
       if (amount > position.available) throw new HttpError(422, 'Deduction exceeds the available budget')
       const prevAvailable = position.available
       const newDeductions = money(num(position.config.deductions) + amount)
-      await scoped.query('UPDATE annual_budgets SET deductions = ?, updated_at = ? WHERE financial_year = ?', [newDeductions, now, fy])
+      await scoped.query('UPDATE annual_budgets SET deductions = ?, updated_at = ? WHERE financial_year = ? AND cost_type = ?', [newDeductions, now, fy, costType])
       txId = crypto.randomUUID()
       await scoped.query(
         `INSERT INTO budget_transactions
-           (id, financial_year, type, amount, previous_value, new_value, difference, reason, reference, description, source, user_id, user_name, user_role, related_project, related_department, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, financial_year, cost_type, type, amount, previous_value, new_value, difference, reason, reference, description, source, user_id, user_name, user_role, related_project, related_department, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          txId, fy, 'deduction', -amount, prevAvailable, money(prevAvailable - amount), -amount,
+          txId, fy, costType, 'deduction', -amount, prevAvailable, money(prevAvailable - amount), -amount,
           body.reason || 'Funds deducted', body.reference || null, body.description || null, 'Manual',
           user.id, user.name, user.role, body.relatedProject || null, body.relatedDepartment || null, now,
         ],
       )
     })
 
-    const summary = await computeSummary(fy)
+    const summary = await computeSummary(fy, costType)
     const subject = `Brillio – Annual Budget Updated | ${fy}`
     const text = `Hello Manager,\n\nThe Annual Budget Control Center has been updated.\n\nChange Details:\n\nFinancial Year: ${fy}\n\nChange Type: Funds Deducted\n\nAmount Changed: -${formatMoney(amount)}\n\nReason: ${body.reason || 'Funds deducted'}\n\nUpdated Available Budget: ${formatMoney(summary.availableBudget)}\n\nModified By: ${user.name}\n\nDate & Time: ${now}\n\nPlease review the updated budget in the Brillio IT Asset Management application.\n\nRegards,\nBrillio IT Asset Management System`
     const notifyResult = await notifyManagers(txId, subject, text)

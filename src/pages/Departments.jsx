@@ -4,6 +4,7 @@ import { Card, CardHeader, EmptyState, MissingNotice, PageHeader, SectionTitle }
 import { BarChartView, ChartFrame, NoChartData, StackedBarView } from '../components/charts'
 import { costByDepartment, departmentDistribution, departmentSummary, hasField } from '../lib/analytics'
 import { formatCurrency } from '../lib/format'
+import './admin-sections.css'
 
 export default function Departments({ assets, dataset, settings, navigate }) {
   const summary = departmentSummary(assets)
@@ -13,7 +14,7 @@ export default function Departments({ assets, dataset, settings, navigate }) {
   const busiest = summary[0]
 
   return (
-    <div className="fade-in">
+    <div className="budget-admin-section departments-section fade-in">
       <PageHeader
         title="Department analytics"
         description="How hardware is distributed across the organisation, and what each department's estate is worth."

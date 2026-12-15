@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { History, RefreshCw } from 'lucide-react'
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from '../components/ui'
 import { api, toQueryString } from '../lib/api'
+import './admin-sections.css'
 
 const ACTION_TONE = {
   create: 'green',
@@ -69,7 +70,7 @@ export default function AuditLogs() {
   const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE))
 
   return (
-    <div className="fade-in">
+    <div className="budget-admin-section audit-section fade-in">
       <PageHeader
         title="Audit Logs"
         description="Who changed which field, the previous value and the new value — for manual edits, Excel imports, deletions and custom columns."

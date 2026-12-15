@@ -19,6 +19,7 @@ import { Card, CardHeader, EmptyState, KpiCard, PageHeader, SectionTitle, Segmen
 import { api, toQueryString } from '../lib/api'
 import { formatCurrency } from '../lib/format'
 import { QUARTERS, QUARTER_RANGES } from '../lib/quarters'
+import './analytics-page.css'
 
 const CHART_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-7)']
 
@@ -40,6 +41,38 @@ const chartTooltip = {
   labelStyle: { color: 'var(--text-2)', fontSize: 11 },
 }
 
+const arrayOrEmpty = (value) => (Array.isArray(value) ? value : [])
+
+// Analytics is also used while imports are being reconciled. Older responses,
+// empty datasets, and interrupted requests can legitimately omit a breakdown;
+// keep the page renderable while the next refresh supplies the full payload.
+function normalizeAnalyticsPayload(payload) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  const financialSource = source.financial && typeof source.financial === 'object' ? source.financial : {}
+  const financialTotals = financialSource.totals && typeof financialSource.totals === 'object' ? financialSource.totals : {}
+  return {
+    ...source,
+    totals: source.totals && typeof source.totals === 'object' ? source.totals : {},
+    availableYears: arrayOrEmpty(source.availableYears),
+    quarters: arrayOrEmpty(source.quarters),
+    byYear: arrayOrEmpty(source.byYear),
+    byStatus: arrayOrEmpty(source.byStatus),
+    byVendor: arrayOrEmpty(source.byVendor),
+    byCity: arrayOrEmpty(source.byCity),
+    byDepartment: arrayOrEmpty(source.byDepartment),
+    monthly: arrayOrEmpty(source.monthly),
+    financial: {
+      ...financialSource,
+      totals: financialTotals,
+      quarters: arrayOrEmpty(financialSource.quarters),
+      byDepartment: arrayOrEmpty(financialSource.byDepartment),
+      byVendor: arrayOrEmpty(financialSource.byVendor),
+      byProject: arrayOrEmpty(financialSource.byProject),
+      byCategory: arrayOrEmpty(financialSource.byCategory),
+    },
+  }
+}
+
 export default function Analytics({ refreshKey = 0, settings }) {
   const [filters, setFilters] = useState({ year: '', quarter: '', status: '', vendorId: '', city: '', department: '', projectId: '', category: '', costType: '' })
   const [data, setData] = useState(null)
@@ -58,7 +91,8 @@ export default function Analytics({ refreshKey = 0, settings }) {
     setLoading(true)
     setError('')
     try {
-      setData(await api.get(`/analytics${toQueryString(filters)}`))
+      const response = await api.get(`/analytics${toQueryString(filters)}`)
+      setData(normalizeAnalyticsPayload(response))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -76,15 +110,15 @@ export default function Analytics({ refreshKey = 0, settings }) {
 
   const totals = data?.totals
   const quarterChart = useMemo(
-    () => (data?.quarters || []).map((row) => ({ name: row.quarter, Total: row.total, Completed: row.completed, Pending: row.pending })),
+    () => arrayOrEmpty(data?.quarters).filter(Boolean).map((row) => ({ name: row.quarter, Total: row.total || 0, Completed: row.completed || 0, Pending: row.pending || 0 })),
     [data],
   )
   const yearChart = useMemo(
-    () => (data?.byYear || []).map((row) => ({ name: String(row.year), Total: row.total, Completed: row.completed })),
+    () => arrayOrEmpty(data?.byYear).filter(Boolean).map((row) => ({ name: String(row.year), Total: row.total || 0, Completed: row.completed || 0 })),
     [data],
   )
   const statusChart = useMemo(
-    () => (data?.byStatus || []).map((row) => ({ name: row.name, value: row.value })),
+    () => arrayOrEmpty(data?.byStatus).filter(Boolean).map((row) => ({ name: row.name, value: row.value || 0 })),
     [data],
   )
   // Only chart what the uploaded records actually contain: a status or
@@ -108,7 +142,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
   const hasFiltered = (totals?.total || 0) > 0
 
   return (
-    <div className="fade-in">
+    <div className="analytics-page fade-in">
       <PageHeader
         title="Quarterly & Yearly Analytics"
         description="Assessment counts use each record's PO Date. Quarterly costs use the year and quarter in their imported column headers."
@@ -119,7 +153,23 @@ export default function Analytics({ refreshKey = 0, settings }) {
         }
       />
 
-      <Card className="mb-4">
+      <section className="analytics-hero" aria-label="Analytics snapshot">
+        <div>
+          <span className="analytics-kicker">Financial intelligence <i /></span>
+          <h1>Quarterly &amp; Yearly <em>Analytics</em></h1>
+          <p>Trace budget, expenditure and operating activity across the selected reporting period.</p>
+        </div>
+        <div className="analytics-hero-period"><span>Active view</span><strong>{filters.quarter || 'Whole year'}</strong><small>{filters.year || data?.activeYear || 'All financial years'}</small></div>
+      </section>
+
+      <div className="analytics-snapshot" aria-label="Analytics financial snapshot">
+        <div><span>Assessments</span><strong>{totals?.total || 0}</strong><small>{hasFiltered ? 'Matching current filters' : 'Awaiting records'}</small></div>
+        <div className="budget"><span>Annual budget</span><strong>{financial?.hasFinancialData ? formatCurrency(financial.totals.budget, currency, true) : '—'}</strong><small>{financial?.hasFinancialData ? 'Recorded budget values' : 'No budget data'}</small></div>
+        <div className="spend"><span>Expenditure</span><strong>{financial?.hasFinancialData ? formatCurrency(financial.totals.spend, currency, true) : '—'}</strong><small>{spendShare == null ? 'No spend data' : `${spendShare}% of budget`}</small></div>
+        <div className="variance"><span>Variance</span><strong>{financial?.hasFinancialData ? formatCurrency(financial.totals.budget - financial.totals.spend, currency, true) : '—'}</strong><small>{financial?.hasFinancialData ? 'Budget less expenditure' : 'No variance data'}</small></div>
+      </div>
+
+      <Card className="analytics-filter-card mb-4">
         {/* Whole Year / Q1–Q4: the period filter everything below is calculated from. */}
         <div className="border-b p-3" style={{ borderColor: 'var(--border)' }}>
           <Segmented
@@ -217,14 +267,14 @@ export default function Analytics({ refreshKey = 0, settings }) {
 
       {hasFiltered ? (
         <>
-          <div className="mb-4 grid gap-3 sm:grid-cols-3">
+          <div className="analytics-kpis mb-4 grid gap-3 sm:grid-cols-3">
             <KpiCard label="Total Assessments" value={totals.total} tone="brand" icon={ClipboardList} foot={`${data.activeYear || 'All years'}${filters.quarter ? ` · ${filters.quarter}` : ''}`} />
             <KpiCard label="Completed" value={totals.completed} tone="green" icon={CheckCircle2} foot={totals.completionRate != null ? `${totals.completionRate}% completion` : '—'} />
             <KpiCard label="Pending" value={totals.pending} tone="amber" icon={Clock} foot={`${totals.inProgress} in progress`} />
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-2">
-            <Card>
+          <div className="analytics-chart-grid">
+            <Card className="analytics-chart-card">
               <CardHeader title="Quarter Comparison" subtitle="Assessments per quarter for the selected filters" />
               <div className="h-[260px] p-3">
                 <ResponsiveContainer width="100%" height="100%">
@@ -242,7 +292,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
               </div>
             </Card>
 
-            <Card>
+            <Card className="analytics-chart-card">
               <CardHeader title="Year-over-Year" subtitle="Totals per PO Date financial year (year filter ignored here)" />
               <div className="h-[260px] p-3">
                 {yearChart.length ? (
@@ -261,11 +311,11 @@ export default function Analytics({ refreshKey = 0, settings }) {
               </div>
             </Card>
 
-            <Card>
+            <Card className="analytics-chart-card">
               <CardHeader title="Assessments by PO Date Month" subtitle={`Monthly volume in ${data.activeYear ?? 'the selected year'}`} />
               <div className="h-[250px] p-3">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={data.monthly}>
+                  <LineChart data={data?.monthly || []}>
                     <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
                     <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
@@ -279,7 +329,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
             </Card>
 
             {hasStatusBreakdown ? (
-            <Card>
+            <Card className="analytics-chart-card">
               <CardHeader title="Status Distribution" subtitle="Across the current filters" />
               <div className="h-[250px] p-3">
                 {statusChart.length ? (
@@ -348,7 +398,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
                   foot={`Actual ${formatCurrency(financial.totals.costTotal, currency, true)} · Forecast ${formatCurrency(financial.totals.forecastTotal, currency, true)}`}
                 />
                 <KpiCard
-                  label={`FY ${String(year || '').slice(-2)} expenditure`}
+                  label={`FY ${String(filters.year || data.activeYear || '').slice(-2)} expenditure`}
                   value={formatCurrency(financial.totals.spend, currency, true)}
                   tone="green"
                   icon={TrendingUp}

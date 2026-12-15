@@ -1,0 +1,23 @@
+.budget-admin-section { --admin-accent:#3478f6; --admin-teal:#149579; }
+.budget-admin-section .page-header { margin-bottom:18px; }
+.budget-admin-section > .card,.budget-admin-section .card { border-color:color-mix(in srgb,var(--admin-accent) 16%,var(--border)); box-shadow:0 7px 20px rgba(18,39,65,.045); }
+.budget-admin-section .card-header { padding:18px 20px 12px; }
+.budget-admin-section .filter-bar { gap:8px; padding:14px 16px; }
+.budget-admin-section .input { min-height:36px; }
+.budget-admin-section .data-table thead th { position:sticky; top:0; z-index:2; background:var(--panel-2); box-shadow:0 1px 0 var(--border); white-space:nowrap; }
+.budget-admin-section .data-table tbody tr { transition:background .15s ease; }
+.budget-admin-section .data-table tbody tr:hover { background:color-mix(in srgb,var(--admin-accent) 7%,transparent); }
+.budget-admin-section .data-table td { height:46px; vertical-align:middle; }
+.budget-admin-section .btn-primary { box-shadow:0 6px 14px rgba(52,120,246,.18); }
+.departments-section { --admin-accent:#149579; }
+.audit-section { --admin-accent:#8064c7; }
+.recycle-section { --admin-accent:#b27635; }
+.users-section { --admin-accent:#3478f6; }
+.reports-section .card-title,.budget-admin-section .section-title { letter-spacing:-.02em; }
+.reports-section .grid > .card { min-height:120px; }
+.departments-section .data-table-flex { min-width:820px; }
+.audit-section .table-scroll,.recycle-section .table-scroll,.users-section .table-scroll { max-height:650px; overflow:auto; }
+.audit-section .data-table,.recycle-section .data-table,.users-section .data-table { min-width:760px; }
+.recycle-section .recycle-search { min-width:260px; flex:1 1 300px; }
+.users-section .users-table { min-width:720px; }
+@media (max-width:720px) { .budget-admin-section .page-header { align-items:stretch; } .budget-admin-section .page-header-actions { width:100%; } .budget-admin-section .page-header-actions .btn { flex:1; } .budget-admin-section .filter-bar > * { width:100%; } .reports-section .grid { grid-template-columns:1fr; } }

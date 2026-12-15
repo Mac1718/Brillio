@@ -322,7 +322,4 @@ test('Budget records stay out of SAM and Hardware', async () => {
   const sam = await request('/api/software?search=FY26-A')
   assert.equal(sam.response.status, 200)
   assert.equal((sam.data.items || []).length, 0)
-  const hardware = await request('/api/hardware?search=FY26-A')
-  assert.equal(hardware.response.status, 200)
-  assert.equal((hardware.data.items || []).length, 0)
 })

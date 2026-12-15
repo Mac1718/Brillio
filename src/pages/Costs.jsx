@@ -1,7 +1,6 @@
-import { useState } from 'react'
 import { Download, Wallet } from 'lucide-react'
-import { Card, CardHeader, MissingNotice, PageHeader, SectionTitle, Segmented } from '../components/ui'
-import { BarChartView, ChartFrame, NoChartData, TrendLineView } from '../components/charts'
+import { Card, CardHeader, MissingNotice, PageHeader, SectionTitle } from '../components/ui'
+import { BarChartView, ChartFrame, NoChartData } from '../components/charts'
 import {
   categoryDistribution,
   costByCategory,
@@ -9,18 +8,16 @@ import {
   departmentSummary,
   financialSummary,
   hasField,
-  purchaseTrend,
   topAssets,
   warrantySummary,
 } from '../lib/analytics'
 import { downloadSummaryReport } from '../lib/exporter'
 import { formatCurrency, formatDate } from '../lib/format'
+import './costs-page.css'
 
 export default function Costs({ assets, dataset, settings, tickets, notify, onSelect }) {
-  const [granularity, setGranularity] = useState('year')
   const money = (value) => formatCurrency(value, settings.currency)
   const financial = financialSummary(assets, tickets)
-  const trend = purchaseTrend(assets, granularity)
   const byCategory = costByCategory(assets)
   const byDepartment = costByDepartment(assets)
   const top = topAssets(assets, 10)
@@ -40,7 +37,7 @@ export default function Costs({ assets, dataset, settings, tickets, notify, onSe
   if (financial.support) cards.push({ label: 'Support ticket cost', value: money(financial.support), foot: 'from ticket sheet' })
 
   return (
-    <div className="fade-in">
+    <div className="costs-page fade-in">
       <PageHeader
         title="Cost & Purchase Analytics"
         description="Procurement history, category and department spending, and the depreciated value of the estate."
@@ -75,9 +72,9 @@ export default function Costs({ assets, dataset, settings, tickets, notify, onSe
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="costs-summary-grid">
         {cards.map((card) => (
-          <div key={card.label} className="card px-4 py-3.5">
+          <div key={card.label} className="card costs-summary-card">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-medium uppercase tracking-[0.05em] faint">{card.label}</span>
               <Wallet size={13} style={{ color: 'var(--text-3)' }} />
@@ -88,31 +85,8 @@ export default function Costs({ assets, dataset, settings, tickets, notify, onSe
         ))}
       </div>
 
-      <SectionTitle>Spending over time</SectionTitle>
-      <ChartFrame
-        title="Purchase Value by Period"
-        subtitle={trend.dated ? `${trend.dated} assets with a purchase date` : 'No dated purchases'}
-        action={
-          <Segmented
-            value={granularity}
-            onChange={setGranularity}
-            options={[
-              { value: 'year', label: 'Year' },
-              { value: 'month', label: 'Month' },
-            ]}
-          />
-        }
-        height={300}
-      >
-        {trend.rows.length ? (
-          <TrendLineView data={trend.rows} dataKey="value" name="Purchase value" currency={settings.currency} asCurrency />
-        ) : (
-          <NoChartData message="No purchase dates available." fields="Purchase Date column" />
-        )}
-      </ChartFrame>
-
       <SectionTitle>Where the money went</SectionTitle>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="costs-chart-grid">
         <ChartFrame title="Cost by Asset Category" subtitle="Total purchase value per category" height={320}>
           {byCategory.length ? <BarChartView data={byCategory} horizontal name="Purchase value" asCurrency currency={settings.currency} /> : <NoChartData message="No priced categories available." fields="Purchase Price + Category" />}
         </ChartFrame>
@@ -122,7 +96,7 @@ export default function Costs({ assets, dataset, settings, tickets, notify, onSe
       </div>
 
       <SectionTitle>Most expensive assets</SectionTitle>
-      <Card className="overflow-hidden">
+      <Card className="costs-register-card overflow-hidden">
         <CardHeader title="Top Purchases" subtitle="Highest recorded purchase prices in this dataset" />
         <div className="table-wrap mt-3">
           <table className="data-table">

@@ -4,6 +4,7 @@ import { Badge, Card, CardHeader, PageHeader } from '../components/ui'
 import { useAuth } from '../auth/AuthContext'
 import { api } from '../lib/api'
 import appPackage from '../../package.json'
+import './settings-page.css'
 
 const ROLE_LABEL = { admin: 'Administrator', manager: 'Manager', user: 'Read-only User', engineer: 'Engineer' }
 const ROLE_TONE = { admin: 'brand', manager: 'amber', user: 'neutral', engineer: 'blue' }
@@ -361,23 +362,28 @@ function DataCard({ notify, onCleared }) {
 
 export default function Settings({ theme, setTheme, notify, onCleared }) {
   return (
-    <div className="fade-in">
+    <div className="settings-page fade-in">
       <PageHeader
         title="Settings"
         description="Manage your profile, password and interface preference. Account administration is available under Users."
       />
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <section className="settings-hero" aria-label="Settings overview">
+        <div><span className="settings-kicker">Workspace configuration</span><h1>Preferences &amp; security</h1><p>Manage your identity, sign-in security and local application experience.</p></div>
+        <div className="settings-hero-status"><span>Configuration status</span><strong>Protected</strong><small>Changes are saved through the application API</small></div>
+      </section>
+
+      <div className="settings-section-grid grid gap-4 lg:grid-cols-2">
         <ProfileCard notify={notify} />
         <PasswordCard notify={notify} />
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="settings-section-grid mt-4 grid gap-4 lg:grid-cols-2">
         <AppearanceCard theme={theme} setTheme={setTheme} />
         <AboutCard />
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="settings-section-grid settings-danger-grid mt-4 grid gap-4 lg:grid-cols-2">
         <DataCard notify={notify} onCleared={onCleared} />
       </div>
     </div>

@@ -27,23 +27,33 @@ export function assessmentFinancialYear(year) {
   return `FY ${year}-${String(year + 1).slice(-2)}`
 }
 
-export async function getConfig(financialYear) {
-  return one('SELECT * FROM annual_budgets WHERE financial_year = ?', [financialYear])
+export function normalizeBudgetType(input, fallback = null) {
+  const value = String(input || '').trim().toUpperCase()
+  if (value === 'CAPEX' || value === 'OPEX') return value
+  return fallback
 }
 
-export async function totalAllocations(financialYear) {
+export async function getConfig(financialYear, costType = null) {
+  if (costType) return one('SELECT * FROM annual_budgets WHERE financial_year = ? AND cost_type = ?', [financialYear, costType])
+  return one('SELECT * FROM annual_budgets WHERE financial_year = ? ORDER BY cost_type', [financialYear])
+}
+
+export async function totalAllocations(financialYear, costType = null) {
   const match = String(financialYear || '').match(/FY\s*(\d{4})/)
   const startYear = match ? Number(match[1]) : null
   if (startYear == null) return 0
-  return totalFinancialYearSpend(startYear)
+  return totalFinancialYearSpend(startYear, costType)
 }
 
-export async function computeSummary(financialYear) {
-  const cfg = await getConfig(financialYear)
-  const initial = cfg?.initial_amount == null ? 0 : Number(cfg.initial_amount)
-  const additions = cfg?.additions == null ? 0 : Number(cfg.additions)
-  const deductions = cfg?.deductions == null ? 0 : Number(cfg.deductions)
-  const allocations = await totalAllocations(financialYear)
+export async function computeSummary(financialYear, costType = null) {
+  const configs = costType
+    ? [await getConfig(financialYear, costType)].filter(Boolean)
+    : await query('SELECT * FROM annual_budgets WHERE financial_year = ?', [financialYear])
+  const cfg = configs[0] || null
+  const initial = configs.reduce((sum, row) => sum + Number(row.initial_amount || 0), 0)
+  const additions = configs.reduce((sum, row) => sum + Number(row.additions || 0), 0)
+  const deductions = configs.reduce((sum, row) => sum + Number(row.deductions || 0), 0)
+  const allocations = await totalAllocations(financialYear, costType)
   const available = Math.round((initial + additions - deductions - allocations) * 100) / 100
   const utilization = initial > 0 ? Math.round((allocations / initial) * 1000) / 10 : null
   return {

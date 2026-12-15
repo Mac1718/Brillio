@@ -90,6 +90,7 @@ export default function SourceRecordsTable({
   onCreated,
   onChanged,
   onCancelCreate,
+  costType = null,
 }) {
   const currency = settings?.currency || 'INR'
   const [state, setState] = useState({ columns: [], items: [], total: 0, facets: {} })
@@ -204,6 +205,7 @@ export default function SourceRecordsTable({
     try {
       const query = toQueryString({
         projectId: term,
+        costType: costType || undefined,
         columnFilters: hasColumnFilters ? serializedFilters : undefined,
         page,
         pageSize,
@@ -243,7 +245,7 @@ export default function SourceRecordsTable({
     } finally {
       setLoading(false)
     }
-  }, [term, page, pageSize, sort, serializedFilters, hasColumnFilters, onColumnsChange])
+  }, [term, page, pageSize, sort, serializedFilters, hasColumnFilters, onColumnsChange, costType])
 
   useEffect(() => {
     load()
@@ -360,17 +362,17 @@ export default function SourceRecordsTable({
 
   return (
     <div className="card overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
-        <div>
-          <div className="flex items-center gap-2">
+      <div className="budget-records-head">
+        <div className="budget-records-heading">
+          <div className="budget-records-title">
             <h3 className="text-[15px] font-semibold tracking-[-0.012em]">View Records</h3>
             <Badge>{state.total}</Badge>
           </div>
-          <p className="mt-0.5 text-[11.5px] faint">
+          <p className="budget-records-description">
             Budget columns for {fileName ? `“${fileName}”` : 'the imported sheet'} in the standard order. Missing values display as “-”.
           </p>
         </div>
-        <div className="budget-filter-toolbar flex min-w-[220px] flex-1 flex-wrap items-center justify-end gap-2 sm:max-w-[520px]">
+        <div className="budget-filter-toolbar">
           <div className="relative min-w-[200px] flex-1">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
             <input
@@ -561,8 +563,8 @@ export default function SourceRecordsTable({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
-        <div className="flex items-center gap-2 text-[11.5px] faint">
+      <div className="budget-records-footer">
+        <div className="budget-records-footer-meta">
           <span>Rows per page</span>
           <select className="select w-auto" value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))}>
             {[25, 50, 100, 200].map((size) => <option key={size} value={size}>{size}</option>)}
@@ -572,7 +574,7 @@ export default function SourceRecordsTable({
           </span>
           <span className="hidden md:inline">· {displayColumns.length} columns</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="budget-pagination">
           <button type="button" className="btn btn-sm" disabled={currentPage === 1} onClick={() => setPage((value) => Math.max(1, value - 1))} aria-label="Previous page">
             <ChevronLeft size={14} />
           </button>

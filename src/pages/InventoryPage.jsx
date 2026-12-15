@@ -37,6 +37,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   const [recordDownload, setRecordDownload] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState('')
+  const [budgetType, setBudgetType] = useState('CAPEX')
 
   const assetById = useMemo(() => new Map(assets.filter((asset) => asset.id).map((asset) => [asset.id, asset])), [assets])
 
@@ -88,7 +89,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
     }
     setBusy(scope)
     try {
-      const result = await downloadBudgetExcel(scope, { ids, search: searchTerm, columnFilters })
+      const result = await downloadBudgetExcel(scope, { ids, search: searchTerm, columnFilters, costType: budgetType })
       notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported to ${result.filename}`)
       if (scope === 'selected') setSelectedIds(new Set())
     } catch (err) {
@@ -102,7 +103,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
     if (busy || !columnKeys.length) return
     setBusy('column')
     try {
-      const result = await downloadBudgetColumns(columnKeys, { ids: [...selectedIds], search: searchTerm, columnFilters })
+      const result = await downloadBudgetColumns(columnKeys, { ids: [...selectedIds], search: searchTerm, columnFilters, costType: budgetType })
       notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported for ${columnKeys.length} column${columnKeys.length === 1 ? '' : 's'} to ${result.filename}`)
     } finally {
       setBusy('')
@@ -110,86 +111,55 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   }
 
   const downloadData = async (format) => {
-    const result = await downloadBudgetSource(format, { search: searchTerm, columnFilters })
+    const result = await downloadBudgetSource(format, { search: searchTerm, columnFilters, costType: budgetType })
     notify?.(`${result.count || 0} Budget record${result.count === 1 ? '' : 's'} downloaded as ${result.filename}`)
   }
 
   return (
     <div className="fade-in">
-      <BudgetFinancialHighlights refreshKey={refreshKey} notify={notify} />
-      <BudgetControlCenter notify={notify} onChanged={afterChange} refreshKey={refreshKey} />
       <PageHeader
+        className="budget-page-header"
         title="Budget"
         description={`Budget for “${dataset.fileName}” · ${dataset.sheetName}. Standard Budget columns appear first, followed by supported custom fields and year-wise quarter columns. Missing values display as “-”.`}
-        actions={
-          <>
-            <div className="inline-flex overflow-hidden rounded-[8px] border" style={{ borderColor: 'var(--border)' }} role="tablist" aria-label="Budget view">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'records'}
-                className={`btn btn-sm rounded-none border-0 ${view === 'records' ? 'btn-primary' : ''}`}
-                onClick={() => setView('records')}
-              >
-                <Table2 size={13} /> Records
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'summary'}
-                className={`btn btn-sm rounded-none border-0 ${view === 'summary' ? 'btn-primary' : ''}`}
-                onClick={() => setView('summary')}
-              >
-                Summary
-              </button>
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => { setView('records'); setCreating(true) }}
-            >
-              <Plus size={14} /> Add row
-            </button>
-            <button type="button" className="btn" onClick={() => setColumnModal(true)}>
-              <Columns3 size={14} /> Add column
-            </button>
-            <button type="button" className="btn" onClick={() => setManageModal(true)} disabled={!columns.length}>
-              Manage columns
-            </button>
-            <button type="button" className="btn" onClick={() => exportExcel('all')} disabled={Boolean(busy)}>
-              <Download size={14} /> Export all
-            </button>
-            <button type="button" className="btn" onClick={() => setDownloadOpen(true)} disabled={Boolean(busy)}>
-              <Download size={14} /> Download
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => exportExcel('filtered')}
-              disabled={Boolean(busy) || (!searchTerm && !Object.keys(columnFilters).length)}
-              title={searchTerm || Object.keys(columnFilters).length ? 'Export records matching active filters' : 'Search or filter first to export a filtered set'}
-            >
-              <FileSpreadsheet size={14} /> Export filtered
-            </button>
-            <button type="button" className="btn" onClick={() => setColumnDownloadOpen(true)} disabled={Boolean(busy) || !sourceColumns.length}>
-              <Columns3 size={14} /> Download by column
-            </button>
-          </>
-        }
+        actions={null}
       />
+
+      <div className="budget-type-tabs" role="tablist" aria-label="Budget type">
+        {['CAPEX', 'OPEX'].map((type) => (
+          <button key={type} type="button" role="tab" aria-selected={budgetType === type} className={budgetType === type ? 'active' : ''} onClick={() => { setBudgetType(type); setSelectedIds(new Set()); setCreating(false) }}>
+            <span>{type}</span><small>{type === 'CAPEX' ? 'Capital expenditure' : 'Operating expenditure'}</small>
+          </button>
+        ))}
+      </div>
+
+      <BudgetFinancialHighlights costType={budgetType} refreshKey={refreshKey} notify={notify} />
+
+      <div className="budget-annual-stack">
+        <BudgetControlCenter costType={budgetType} notify={notify} onChanged={afterChange} refreshKey={refreshKey} />
+      </div>
+
+      <div className="budget-records-toolbar budget-header-actions">
+        <div className="budget-view-tabs" role="tablist" aria-label="Budget view">
+          <button type="button" role="tab" aria-selected={view === 'records'} className={`btn btn-sm rounded-none border-0 ${view === 'records' ? 'btn-primary' : ''}`} onClick={() => setView('records')}><Table2 size={13} /> Records</button>
+          <button type="button" role="tab" aria-selected={view === 'summary'} className={`btn btn-sm rounded-none border-0 ${view === 'summary' ? 'btn-primary' : ''}`} onClick={() => setView('summary')}>Summary</button>
+        </div>
+        <div className="budget-toolbar-actions">
+          <button type="button" className="btn btn-primary budget-action-primary" onClick={() => { setView('records'); setCreating(true) }}><Plus size={14} /> Add row</button>
+          <button type="button" className="btn budget-action" onClick={() => setColumnModal(true)}><Columns3 size={14} /> Add column</button>
+          <button type="button" className="btn budget-action" onClick={() => setManageModal(true)} disabled={!columns.length} title={!columns.length ? 'No columns are available to manage' : 'Manage visible Budget columns'}>Manage columns</button>
+          <button type="button" className="btn budget-action" onClick={() => exportExcel('all')} disabled={Boolean(busy)} title="Export all Budget records"><Download size={14} /> Export all</button>
+          <button type="button" className="btn budget-action" onClick={() => setDownloadOpen(true)} disabled={Boolean(busy)} title="Download Budget records in a selected format"><Download size={14} /> Download</button>
+          <button type="button" className="btn budget-action" onClick={() => exportExcel('filtered')} disabled={Boolean(busy) || (!searchTerm && !Object.keys(columnFilters).length)} title={searchTerm || Object.keys(columnFilters).length ? 'Export records matching active filters' : 'Search or filter first to export a filtered set'}><FileSpreadsheet size={14} /> Export filtered</button>
+          <button type="button" className="btn budget-action" onClick={() => setColumnDownloadOpen(true)} disabled={Boolean(busy) || !sourceColumns.length} title={!sourceColumns.length ? 'No source columns are available' : 'Download selected Budget columns'}><Columns3 size={14} /> Download by column</button>
+        </div>
+      </div>
 
       {selectedIds.size ? (
         <div className="recycle-bulkbar" role="region" aria-label="Selected records">
-          <span>
-            {selectedIds.size} record{selectedIds.size === 1 ? '' : 's'} selected
-          </span>
+          <span>{selectedIds.size} record{selectedIds.size === 1 ? '' : 's'} selected</span>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => exportExcel('selected')} disabled={Boolean(busy)}>
-              <Download size={13} /> {busy === 'selected' ? 'Exporting…' : 'Export selected'}
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => setSelectedIds(new Set())}>
-              <X size={13} /> Clear selection
-            </button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => exportExcel('selected')} disabled={Boolean(busy)}><Download size={13} /> {busy === 'selected' ? 'Exporting…' : 'Export selected'}</button>
+            <button type="button" className="btn btn-sm" onClick={() => setSelectedIds(new Set())}><X size={13} /> Clear selection</button>
           </div>
         </div>
       ) : null}
@@ -201,6 +171,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           selectedIds={selectedIds}
           onToggleSelected={toggleSelected}
           onToggleAllPage={toggleAllPage}
+          costType={budgetType}
           onSearchTerm={setSearchTerm}
           onFiltersChange={setColumnFilters}
           onColumnsChange={setSourceColumns}
@@ -210,23 +181,15 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           canEdit={isAdmin}
           creating={creating}
           onCancelCreate={() => setCreating(false)}
-          onCreated={() => {
-            setCreating(false)
-            afterChange()
-          }}
+          onCreated={() => { setCreating(false); afterChange() }}
           onChanged={afterChange}
-          onSelect={(id) => {
-            const asset = assetById.get(id)
-            if (asset) onSelect?.(asset)
-          }}
+          onSelect={(id) => { const asset = assetById.get(id); if (asset) onSelect?.(asset) }}
         />
       ) : (
         <InventoryTable assets={assets} dataset={dataset} settings={settings} onSelect={onSelect} notify={notify} title="Budget records" />
       )}
 
-      <p className="mt-3 flex items-center gap-1.5 text-[11px] faint">
-        <UploadCloud size={12} /> Source imported {formatDate(dataset.importedAt)} · {dataset.headers.length} columns mapped to {Object.keys(dataset.mapping).length} fields.
-      </p>
+      <p className="mt-3 flex items-center gap-1.5 text-[11px] faint"><UploadCloud size={12} /> Source imported {formatDate(dataset.importedAt)} · {dataset.headers.length} columns mapped to {Object.keys(dataset.mapping).length} fields.</p>
 
       {editingId ? (
         <AssessmentEditor

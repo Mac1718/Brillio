@@ -30,9 +30,9 @@ export function Badge({ tone = 'neutral', children, dot = false }) {
   )
 }
 
-export function PageHeader({ title, description, actions }) {
+export function PageHeader({ title, description, actions, className = '' }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className={`mb-6 flex flex-wrap items-end justify-between gap-4 ${className}`}>
       <div>
         <h1 className="page-title">{title}</h1>
         {description ? <p className="page-description">{description}</p> : null}

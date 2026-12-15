@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArchiveRestore, Clock3, RefreshCw, Search, ShieldAlert, Trash2, X } from 'lucide-react'
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from '../components/ui'
 import { useConfirm } from '../components/ConfirmDialog'
+import './admin-sections.css'
 import { api, toQueryString } from '../lib/api'
 
 const MODULE_OPTIONS = [
@@ -167,7 +168,7 @@ export default function RecycleBin({ notify, refreshKey = 0, onChanged }) {
   ]
 
   return (
-    <div className="fade-in">
+    <div className="budget-admin-section recycle-section fade-in">
       <PageHeader
         title="Recycle Bin"
         description={`Deleted records stay here for ${data.retentionHours || 72} hours. Restore them at any time during that window; after it ends they are removed automatically.`}

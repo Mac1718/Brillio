@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, KeyRound, Pencil, Search, ShieldCheck, Trash2, UserCog, UserPlus, UserX } from 'lucide-react'
 import { Badge, Card, CardHeader, EmptyState, PageHeader } from '../components/ui'
 import { api } from '../lib/api'
+import './admin-sections.css'
 import { useAuth } from '../auth/AuthContext'
 
 const ROLE_OPTIONS = [
@@ -290,7 +291,7 @@ export default function Users({ notify }) {
   }
 
   return (
-    <div className="fade-in">
+    <div className="budget-admin-section users-section fade-in">
       <PageHeader
         title="Users"
         description="Create accounts, assign roles, reset passwords and control access."

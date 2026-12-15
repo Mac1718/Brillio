@@ -834,6 +834,23 @@ const migrations = [
     `,
   },
   {
+    id: '028_separate_capex_opex_budgets',
+    run: async () => {
+      const addColumn = async (table, column, type) => {
+        try {
+          await exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        } catch (error) {
+          if (!/duplicate column|already exists/i.test(String(error.message))) throw error
+        }
+      }
+      await addColumn('annual_budgets', 'cost_type', "TEXT NOT NULL DEFAULT 'CAPEX'")
+      await addColumn('budget_transactions', 'cost_type', "TEXT NOT NULL DEFAULT 'CAPEX'")
+      await exec('DROP INDEX IF EXISTS annual_budgets_year_unique')
+      await exec('CREATE UNIQUE INDEX IF NOT EXISTS annual_budgets_year_type_unique ON annual_budgets (financial_year, cost_type)')
+      await exec('CREATE INDEX IF NOT EXISTS budget_transactions_year_type ON budget_transactions (financial_year, cost_type, created_at)')
+    },
+  },
+  {
     // The Hardware register now stores the full asset columns an IT service desk
     // exports. Existing rows keep every value: the new columns start null and
     // the older shared columns (asset_id, category, employee, serial, model,

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import * as XLSX from 'xlsx'
+import { financialYearLabelStart } from '../server/lib/fySpend.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const PORT = 4187
@@ -86,6 +87,13 @@ after(async () => {
 
 const FY = 'FY 2026-27'
 const AUTH = { email: 'budget-admin@brillo.test', password: 'BudgetAdminPass1' }
+
+test('dynamic FY header variants resolve to the same financial year', () => {
+  for (const label of ["FY'26 F", "FY'26F", 'FY 26 F', "fy'26f"]) {
+    assert.equal(financialYearLabelStart(label), 2026, label)
+  }
+  assert.equal(financialYearLabelStart("FY'27 F"), 2027)
+})
 
 test('configure annual budget', async () => {
   const res = await request('/api/budget/configure', { method: 'POST', body: { financialYear: FY, initialAmount: 100000000, reason: 'initial', ...AUTH } })
@@ -272,4 +280,81 @@ test('budget adjustments, allocations and Cost Type persist across API restart',
   assert.ok(transactions.data.items.some((item) => item.type === 'deduction' && item.amount === -5000000))
   const capex = await request('/api/assessments?costType=CAPEX&pageSize=50')
   assert.equal(capex.data.items.filter((item) => item.assetId === 'A1').length, 1)
+})
+
+test('manual FY edits and Cost Type moves keep CAPEX and OPEX allocations isolated', async () => {
+  const opex = await request('/api/assessments', {
+    method: 'POST',
+    body: { assetId: 'SYNC-OPEX', costType: 'OPEX', totalBudgetFy: 10000000, custom: { [fyKey]: 10000000 }, poDate: '2026-07-01' },
+  })
+  const capex = await request('/api/assessments', {
+    method: 'POST',
+    body: { assetId: 'SYNC-CAPEX', costType: 'CAPEX', totalBudgetFy: 5000000, custom: { [fyKey]: 5000000 }, poDate: '2026-07-02' },
+  })
+  assert.equal(opex.response.status, 201)
+  assert.equal(capex.response.status, 201)
+  const opexBudget = await request('/api/budget/configure', {
+    method: 'POST',
+    body: { financialYear: FY, costType: 'OPEX', initialAmount: 100000000, reason: 'isolated OPEX budget', ...AUTH },
+  })
+  assert.equal(opexBudget.response.status, 200)
+
+  const readBalances = async () => {
+    const [all, capexSummary, opexSummary] = await Promise.all([
+      request(`/api/budget/summary?financialYear=${encodeURIComponent(FY)}`),
+      request(`/api/budget/summary?financialYear=${encodeURIComponent(FY)}&costType=CAPEX`),
+      request(`/api/budget/summary?financialYear=${encodeURIComponent(FY)}&costType=OPEX`),
+    ])
+    return { all: all.data, capex: capexSummary.data, opex: opexSummary.data }
+  }
+
+  let balances = await readBalances()
+  assert.equal(balances.capex.totalAllocations, 55000000)
+  assert.equal(balances.opex.totalAllocations, 10000000)
+  assert.equal(balances.capex.availableBudget, 60000000)
+  assert.equal(balances.opex.availableBudget, 90000000)
+
+  // Increase, then clear the OPEX FY value; CAPEX must remain unchanged.
+  await request(`/api/assessments/${opex.data.item.id}`, { method: 'PATCH', body: { custom: { [fyKey]: 15000000 } } })
+  balances = await readBalances()
+  assert.equal(balances.opex.totalAllocations, 15000000)
+  assert.equal(balances.capex.totalAllocations, 55000000)
+  await request(`/api/assessments/${opex.data.item.id}`, { method: 'PATCH', body: { custom: { [fyKey]: '' } } })
+  balances = await readBalances()
+  assert.equal(balances.opex.totalAllocations, 0)
+  assert.equal(balances.opex.availableBudget, 100000000)
+
+  // Move the CAPEX row to OPEX and verify the amount moves once, not twice.
+  await request(`/api/assessments/${capex.data.item.id}`, { method: 'PATCH', body: { costType: 'OPEX' } })
+  balances = await readBalances()
+  assert.equal(balances.capex.totalAllocations, 50000000)
+  assert.equal(balances.opex.totalAllocations, 5000000)
+
+  // Replace the value and then clear it; refresh-style reads must persist both changes.
+  await request(`/api/assessments/${capex.data.item.id}`, { method: 'PATCH', body: { custom: { [fyKey]: 8000000 } } })
+  balances = await readBalances()
+  assert.equal(balances.opex.totalAllocations, 8000000)
+  await request(`/api/assessments/${capex.data.item.id}`, { method: 'PATCH', body: { custom: { [fyKey]: '' } } })
+  balances = await readBalances()
+  assert.equal(balances.opex.totalAllocations, 0)
+  assert.equal(balances.all.totalAllocations, 50000000)
+})
+
+test('CAPEX and OPEX annual budget editors persist independent values', async () => {
+  const update = async (costType, initialAmount) => request('/api/budget/configure', {
+    method: 'POST',
+    body: { financialYear: 'FY 2028-29', costType, initialAmount, reason: `independent ${costType}`, ...AUTH },
+  })
+  assert.equal((await update('CAPEX', 5000000)).response.status, 200)
+  assert.equal((await update('OPEX', 2500000)).response.status, 200)
+
+  assert.equal((await request('/api/budget/summary?financialYear=FY%202028-29&costType=CAPEX')).data.initialAmount, 5000000)
+  assert.equal((await request('/api/budget/summary?financialYear=FY%202028-29&costType=OPEX')).data.initialAmount, 2500000)
+
+  assert.equal((await update('CAPEX', 6000000)).response.status, 200)
+  assert.equal((await update('OPEX', 3000000)).response.status, 200)
+  const capex = await request('/api/budget/summary?financialYear=FY%202028-29&costType=CAPEX')
+  const opex = await request('/api/budget/summary?financialYear=FY%202028-29&costType=OPEX')
+  assert.equal(capex.data.initialAmount, 6000000)
+  assert.equal(opex.data.initialAmount, 3000000)
 })
