@@ -23,11 +23,11 @@ import { api } from '../lib/api'
 import { useConfirm } from '../components/ConfirmDialog'
 import { downloadSelectionZip } from '../lib/downloads'
 import { useAuth } from '../auth/AuthContext'
+import LocationAutocomplete from '../components/LocationAutocomplete'
 
 const EMPTY_FORM = {
   name: '',
   city: '',
-  state: '',
   country: '',
   address: '',
   contactPerson: '',
@@ -121,17 +121,12 @@ function VendorForm({ initial, onClose, onSaved, notify }) {
             </label>
             <label className="field">
               <span className="field-label">City *</span>
-              <input className="input" value={form.city} onChange={set('city')} placeholder="Chennai" />
+              <LocationAutocomplete value={form.city} onChange={(value) => setForm((prev) => ({ ...prev, city: value }))} onSelect={(item) => setForm((prev) => ({ ...prev, city: item.city || prev.city, country: item.country || prev.country }))} placeholder="City, Country" idPrefix="vendor-location" />
               {errors.city ? <span className="field-error">{errors.city}</span> : null}
             </label>
             <label className="field">
-              <span className="field-label">State / region</span>
-              <input className="input" value={form.state} onChange={set('state')} placeholder="Tamil Nadu" />
-              {errors.state ? <span className="field-error">{errors.state}</span> : null}
-            </label>
-            <label className="field">
               <span className="field-label">Country</span>
-              <input className="input" value={form.country} onChange={set('country')} placeholder="India" list="vendor-countries" />
+              <input className="input" value={form.country} onChange={set('country')} placeholder="India" />
               <span className="field-hint">Used to place the vendor on the world map.</span>
             </label>
             <label className="field">
@@ -160,14 +155,6 @@ function VendorForm({ initial, onClose, onSaved, notify }) {
               <textarea className="input textarea" rows={3} value={form.notes} onChange={set('notes')} />
             </label>
           </div>
-
-          <datalist id="vendor-countries">
-            {['India', 'United States', 'United Kingdom', 'Singapore', 'United Arab Emirates', 'Canada', 'Australia', 'Germany', 'Netherlands', 'Japan'].map(
-              (country) => (
-                <option key={country} value={country} />
-              ),
-            )}
-          </datalist>
 
           {formError ? <div className="auth-error">{formError}</div> : null}
 

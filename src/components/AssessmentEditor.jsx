@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { api } from '../lib/api'
 import { formatCurrency } from '../lib/format'
 import { BUDGET_QUARTER_COLUMNS } from '../lib/budgetSheetColumns'
+import LocationAutocomplete from './LocationAutocomplete'
 
 /**
  * Budget edit form.
@@ -206,14 +207,10 @@ export default function AssessmentEditor({ recordId = null, record: provided = n
                               <option key={option || 'none'} value={option}>{option || '—'}</option>
                             ))}
                           </select>
+                        ) : key === 'location' ? (
+                          <LocationAutocomplete value={form[key]} onChange={(value) => setForm((prev) => ({ ...prev, location: value }))} placeholder="City, Country" idPrefix="budget-location" />
                         ) : (
-                          <input
-                            className="input"
-                            type={type === 'date' ? 'date' : type === 'text' ? 'text' : 'number'}
-                            step={type === 'currency' ? '0.01' : undefined}
-                            value={form[key]}
-                            onChange={set(key)}
-                          />
+                          <input className="input" type={type === 'date' ? 'date' : type === 'text' ? 'text' : 'number'} step={type === 'currency' ? '0.01' : undefined} value={form[key]} onChange={set(key)} />
                         )}
                         {type === 'currency' && form[key] !== '' ? (
                           <span className="field-hint">{formatCurrency(form[key])}</span>

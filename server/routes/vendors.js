@@ -5,6 +5,7 @@ import { authenticate, requireAdmin } from '../auth.js'
 import { HttpError } from '../lib/http.js'
 import { normalizeVendorName } from '../lib/vendors.js'
 import { normalizePlace } from '../lib/geocode.js'
+import { suggestGlobalLocations } from '../lib/world.js'
 import { parseLocationText, resolveLocation, resolveLocations } from '../lib/locations.js'
 import { recordDeletion } from '../lib/recycleBin.js'
 import { vendorPdfFilename } from '../lib/vendorPdf.js'
@@ -12,6 +13,10 @@ import { loadVendorPdfBundle } from '../lib/vendorPdfData.js'
 
 const router = express.Router()
 router.use(authenticate)
+
+router.get('/locations/suggest', (req, res) => {
+  res.json({ items: suggestGlobalLocations(req.query.q, 15) })
+})
 
 // A postal code is not a column of its own: when the address ends with one it
 // is surfaced for search, otherwise the field simply stays absent.

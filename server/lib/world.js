@@ -158,6 +158,35 @@ function cityDataset() {
   return cityIndex
 }
 
+/** Fast, offline autocomplete over the bundled worldwide city/country data. */
+export function suggestGlobalLocations(input, limit = 12) {
+  const query = normalizePlace(input)
+  if (query.length < 2) return []
+  const matches = []
+  const seen = new Set()
+  for (const places of cityDataset().values()) {
+    for (const place of places) {
+      const country = countryName(place.countryCode, place.countryCode)
+      const label = [place.name, country].filter(Boolean).join(', ')
+      const cityKey = normalizePlace(place.name)
+      const countryKey = normalizePlace(country)
+      if (!cityKey.includes(query) && !countryKey.includes(query)) continue
+      const key = `${place.name}|${place.stateCode}|${place.countryCode}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      matches.push({ city: place.name, country, countryCode: place.countryCode, label, score: cityKey === query ? 0 : cityKey.startsWith(query) ? 1 : countryKey.startsWith(query) ? 2 : 3 })
+    }
+  }
+  const results = matches.sort((a, b) => a.score - b.score || a.label.localeCompare(b.label)).slice(0, limit)
+  const resultKeys = new Set(results.map((item) => item.label))
+  for (const country of countries().list) {
+    const name = country.name?.common || ''
+    if (normalizePlace(name).includes(query) && !resultKeys.has(name)) results.push({ city: '', country: name, countryCode: country.cca2, label: name })
+    if (results.length >= limit) break
+  }
+  return results.slice(0, limit)
+}
+
 /** State/province name → ISO code for one country (both directions). */
 function stateLookup(countryCode) {
   if (!stateIndex) stateIndex = new Map()

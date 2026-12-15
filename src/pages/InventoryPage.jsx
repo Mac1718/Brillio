@@ -9,7 +9,7 @@ import { CustomColumnDialog, ManageColumnsDialog } from '../components/CustomCol
 import { PageHeader } from '../components/ui'
 import { downloadBudgetColumns, downloadBudgetExcel, downloadBudgetRecord, downloadBudgetSource } from '../lib/downloads'
 import { api } from '../lib/api'
-import { formatCurrency, formatDate } from '../lib/format'
+import { formatDate } from '../lib/format'
 import { useAuth } from '../auth/AuthContext'
 import BudgetControlCenter from '../components/BudgetControlCenter'
 import BudgetFinancialHighlights from '../components/BudgetFinancialHighlights'
@@ -38,7 +38,6 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState('')
 
-  const totalValue = assets.reduce((sum, asset) => sum + (Number.isFinite(asset.price) ? asset.price : 0), 0)
   const assetById = useMemo(() => new Map(assets.filter((asset) => asset.id).map((asset) => [asset.id, asset])), [assets])
 
   const loadColumns = useCallback(async () => {
@@ -178,20 +177,6 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           </>
         }
       />
-
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          { label: 'Records', value: assets.length },
-          { label: 'With purchase price', value: assets.filter((a) => Number.isFinite(a.price)).length },
-          { label: 'Assigned', value: assets.filter((a) => a.employee).length },
-          { label: 'Purchase value', value: formatCurrency(totalValue, settings.currency) },
-        ].map((item) => (
-          <div key={item.label} className="card px-4 py-3">
-            <div className="text-[11.5px] font-medium uppercase tracking-[0.05em] faint">{item.label}</div>
-            <div className="mono mt-1 text-[19px] font-semibold tracking-[-0.02em]">{item.value}</div>
-          </div>
-        ))}
-      </div>
 
       {selectedIds.size ? (
         <div className="recycle-bulkbar" role="region" aria-label="Selected records">

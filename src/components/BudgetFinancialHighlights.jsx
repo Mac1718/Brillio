@@ -34,6 +34,7 @@ export default function BudgetFinancialHighlights({ refreshKey = 0, notify }) {
   const [fy, setFy] = useState('')
   const [summary, setSummary] = useState(null)
   const [spend, setSpend] = useState({ capex: 0, opex: 0 })
+  const [financialTotals, setFinancialTotals] = useState({ budget: 0, spend: 0 })
   const [rate, setRate] = useState(82)
   const [rateUpdatedAt, setRateUpdatedAt] = useState(null)
   const [editingRate, setEditingRate] = useState(false)
@@ -66,6 +67,10 @@ export default function BudgetFinancialHighlights({ refreshKey = 0, notify }) {
       setSpend({
         capex: Number(buckets.find((item) => item.name === 'CAPEX')?.spend) || 0,
         opex: Number(buckets.find((item) => item.name === 'OPEX')?.spend) || 0,
+      })
+      setFinancialTotals({
+        budget: Number(financialData?.totals?.budget) || 0,
+        spend: Number(financialData?.totals?.spend) || 0,
       })
     } catch (err) {
       setError(err.message)
@@ -144,6 +149,19 @@ export default function BudgetFinancialHighlights({ refreshKey = 0, notify }) {
             <span style={{ width: `${percentages.opex || 0}%` }} />
           </div>
         </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[
+          ['Total Budget', financialTotals.budget],
+          ['Total Spend', financialTotals.spend],
+        ].map(([label, value]) => (
+          <div key={label} className="card px-4 py-3">
+            <div className="text-[11.5px] font-medium uppercase tracking-[0.05em] faint">{label}</div>
+            <div className="mono mt-1 text-[19px] font-semibold tracking-[-0.02em]">{INR(value)}</div>
+            <div className="text-[11px] faint">Selected financial year · {fy || '—'}</div>
+          </div>
+        ))}
       </div>
 
       <div className="budget-rate-row">
