@@ -11,6 +11,13 @@ for (const dir of [dataDir, uploadDir]) fs.mkdirSync(dir, { recursive: true })
 const isProd = process.env.NODE_ENV === 'production'
 const jwtSecret = process.env.JWT_SECRET || 'dev-only-insecure-secret-change-me'
 
+// Company records must use one explicitly provisioned database in production.
+// Falling back to a process-local SQLite file makes each deployment/instance
+// appear to have a different company dataset even though accounts share roles.
+if (isProd && !String(process.env.DATABASE_URL || '').trim()) {
+  throw new Error('DATABASE_URL is required in production so all accounts use the shared company database')
+}
+
 if (isProd && /dev-only-insecure/.test(jwtSecret)) {
   console.warn('[brillo] JWT_SECRET is not set. Refusing to start in production with the development secret.')
   process.exit(1)
@@ -32,10 +39,7 @@ if (storageDriver === 'azure' && !storageConnectionString && !storageAccount) {
   throw new Error('Azure storage needs AZURE_STORAGE_CONNECTION_STRING or AZURE_STORAGE_ACCOUNT')
 }
 if (isProd && storageDriver === 'local') {
-  console.warn(
-    '[brillo] STORAGE_DRIVER=local: uploaded files live on this machine only. ' +
-      'Configure Azure Blob storage (AZURE_STORAGE_ACCOUNT) so files survive restarts, scaling and redeploys.',
-  )
+  throw new Error('STORAGE_DRIVER=azure is required in production so uploaded company files survive restarts and redeploys')
 }
 
 export const config = {
