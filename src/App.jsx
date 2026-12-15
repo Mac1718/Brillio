@@ -7,7 +7,6 @@ import Topbar from './components/Topbar'
 import AssetDrawer from './components/AssetDrawer'
 import Overview from './pages/Overview'
 import InventoryPage from './pages/InventoryPage'
-import Hardware from './pages/Hardware'
 import Costs from './pages/Costs'
 import Reports from './pages/Reports'
 import Settings from './pages/Settings'
@@ -16,6 +15,7 @@ import Assessments from './pages/Assessments'
 import Analytics from './pages/Analytics'
 import Vendors from './pages/Vendors'
 import Sam from './pages/Sam'
+import Hardware from './pages/Hardware'
 import Users from './pages/Users'
 import { DEFAULT_SETTINGS } from './lib/format'
 import { usePersistentState, useTheme } from './lib/storage'
@@ -39,12 +39,12 @@ const TITLES = {
   assessments: 'Assessment Records',
   analytics: 'Quarterly & Yearly Analytics',
   inventory: 'Budget',
-  hardware: 'Hardware Components',
   departments: 'Department Analytics',
   costs: 'Cost & Purchase Analytics',
   reports: 'Reports',
   vendors: 'Vendors',
   sam: 'SAM – Software Asset Management',
+  hardware: 'Hardware Components',
   users: 'Users',
   recycle: 'Recycle Bin',
   settings: 'Settings',
@@ -53,7 +53,7 @@ const TITLES = {
 const PAGE_SIZE = 200
 
 export default function App() {
-  const { user, loading, isAdmin, logout } = useAuth()
+  const { user, loading, isAdmin, isEngineer, logout } = useAuth()
   const [records, setRecords] = useState([])
   const [extras, setExtras] = useState({ tickets: null, maintenance: null, meta: null })
   const [dataState, setDataState] = useState({ loading: false, error: '' })
@@ -79,7 +79,12 @@ export default function App() {
   }, [])
 
   const loadData = useCallback(async () => {
-    if (!user) return
+    if (!user || user.role === 'engineer') {
+      setRecords([])
+      setExtras({ tickets: null, maintenance: null, meta: null })
+      setDataState({ loading: false, error: '' })
+      return
+    }
     setDataState({ loading: true, error: '' })
     try {
       const items = []
@@ -106,6 +111,13 @@ export default function App() {
   }, [loadData, refreshToken])
 
   useEffect(() => {
+    if (isEngineer) {
+      setPage('hardware')
+      setSelected(null)
+    }
+  }, [isEngineer])
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }, [page])
 
@@ -119,7 +131,7 @@ export default function App() {
       const target = match[1]
       if (target === 'upload') setPage('excel')
       else if (target === 'records') setPage('assessments')
-      else if (['overview', 'capex', 'opex', 'excel', 'audit', 'uploads', 'assessments', 'analytics', 'vendors', 'sam', 'users', 'recycle', 'settings', 'inventory', 'hardware', 'departments', 'costs', 'reports'].includes(target)) setPage(target)
+      else if (['overview', 'capex', 'opex', 'excel', 'audit', 'uploads', 'assessments', 'analytics', 'vendors', 'sam', 'hardware', 'users', 'recycle', 'settings', 'inventory', 'departments', 'costs', 'reports'].includes(target)) setPage(target)
     }
   }, [])
 
@@ -144,6 +156,11 @@ export default function App() {
   // bookmarks keep working after the Excel Upload and Financial Records
   // pages were merged into Excel Center and Assessment Records.
   const navigate = (next) => {
+    if (isEngineer) {
+      setPage('hardware')
+      setMenuOpen(false)
+      return
+    }
     const target = next === 'upload' ? 'excel' : next === 'records' ? 'assessments' : next
     setPage(target)
     setMenuOpen(false)
@@ -185,6 +202,7 @@ export default function App() {
   const hasData = records.length > 0
 
   const renderPage = () => {
+    if (isEngineer) return <Hardware notify={notify} refreshKey={refreshToken} onChanged={refresh} />
     if (page === 'overview') return <Overview {...pageProps} />
     if (page === 'capex' || page === 'opex') {
       return (
@@ -207,6 +225,7 @@ export default function App() {
     if (page === 'analytics') return <Analytics refreshKey={refreshToken} settings={settings} />
     if (page === 'vendors') return <Vendors notify={notify} />
     if (page === 'sam') return <Sam notify={notify} refreshKey={refreshToken} />
+    if (page === 'hardware') return <Hardware notify={notify} refreshKey={refreshToken} onChanged={refresh} />
     if (page === 'users' && isAdmin) return <Users notify={notify} />
     if (page === 'recycle' && isAdmin) return <RecycleBin notify={notify} refreshKey={refreshToken} onChanged={refresh} />
     if (page === 'settings') {
@@ -214,9 +233,8 @@ export default function App() {
         <Settings theme={theme} setTheme={setTheme} notify={notify} onCleared={refresh} />
       )
     }
-    // Budget and Hardware have their own empty states, so they must stay
-    // reachable on a fresh or cleared installation instead of being replaced
-    // by a generic notice.
+    // Budget has its own empty state, so it stays reachable on a fresh or
+    // cleared installation instead of being replaced by a generic notice.
     if (page === 'inventory') {
       return (
         <InventoryPage
@@ -234,7 +252,6 @@ export default function App() {
         />
       )
     }
-    if (page === 'hardware') return <Hardware {...pageProps} />
     if (!hasData) {
       return (
         <div className="card p-6">
@@ -268,6 +285,7 @@ export default function App() {
         assetCount={assets.length}
         recordCount={records.length}
         isAdmin={isAdmin}
+        isEngineer={isEngineer}
         user={user}
         onLogout={logout}
         open={menuOpen}
@@ -277,7 +295,7 @@ export default function App() {
 
       <div className="main">
         <Topbar
-          title={TITLES[page] || 'Overview'}
+          title={isEngineer ? 'Hardware Components' : TITLES[page] || 'Overview'}
           dataset={dataset}
           theme={theme === 'dark' ? 'dark' : 'light'}
           onToggleTheme={toggleTheme}
@@ -302,7 +320,7 @@ export default function App() {
         </main>
       </div>
 
-      {selected ? <AssetDrawer asset={selected} settings={settings} onClose={() => setSelected(null)} showMissingValues={page === 'inventory'} hideSupportDetails={page === 'hardware'} /> : null}
+      {selected ? <AssetDrawer asset={selected} settings={settings} onClose={() => setSelected(null)} showMissingValues={page === 'inventory'} /> : null}
       {toast ? (
         <div className="toast" role="status" aria-live="polite">
           <CheckCircle2 size={15} strokeWidth={2.1} />

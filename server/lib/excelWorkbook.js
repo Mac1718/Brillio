@@ -33,7 +33,6 @@ const COLUMNS_BEFORE_PERIODS = [
 
 const COLUMNS_AFTER_PERIODS = [
   { key: 'totalBudgetFy', label: 'Total Budget FY', width: 16, type: 'currency' },
-  { key: 'spendFy', label: 'Spend FY', width: 15, type: 'currency' },
   { key: 'savings', label: 'Savings', width: 14, type: 'currency' },
   { key: 'excess', label: 'Excess', width: 13, type: 'currency' },
   { key: 'po', label: 'PO #', width: 14 },
@@ -189,7 +188,7 @@ function summarySheet({ records, meta, byQuarter }) {
   const money = (value) => Math.round(Number(value || 0) * 100) / 100
   const sum = (key) => money(records.reduce((total, record) => total + Number(record[key] || 0), 0))
   const budget = sum('totalBudgetFy')
-  const spend = sum('spendFy')
+  const spend = Math.round(records.reduce((total, record) => total + Number(record.dynamicFySpend || 0), 0) * 100) / 100
   const costs = periodTotals(records)
   const years = [...new Set(records.flatMap((record) => (record.periods || []).map((period) => period.year)))].sort((a, b) => a - b)
   const rows = [
@@ -202,7 +201,7 @@ function summarySheet({ records, meta, byQuarter }) {
     ['Measure', 'Value'],
     ['Records', records.length],
     ['Total Budget FY', budget],
-    ['Spend FY', spend],
+    ['Selected financial-year expenditure', spend],
     ['Remaining Budget', money(budget - spend)],
     ['Utilisation %', budget ? Math.round((spend / budget) * 1000) / 10 : ''],
     ['Actual quarterly cost (all years)', costs.actual],

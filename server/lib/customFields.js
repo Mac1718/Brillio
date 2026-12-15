@@ -5,6 +5,7 @@ import { cleanText, isoDate, parseAssessmentDate, parseNumber } from './validate
 import { normalizeHeader } from '../../src/lib/fields.js'
 import { BUDGET_RESERVED_LABELS } from '../../src/lib/budgetSheetColumns.js'
 import { HARDWARE_FIELDS } from '../../src/lib/hardwareFields.js'
+import { financialYearLabelStart } from './fySpend.js'
 
 /**
  * Custom columns are stored as metadata plus typed values, never as SQL
@@ -50,7 +51,10 @@ export function shapeCustomColumn(row) {
 function normaliseDefinition(input, { existing = null } = {}) {
   const label = cleanText(input?.label, 80)
   if (!label) throw new HttpError(422, 'Column name is required')
-  const type = String(input?.type || existing?.type || 'text')
+  const module = String(existing?.module || input?.module || 'assessments')
+  const type = module === 'assessments' && financialYearLabelStart(label) != null
+    ? 'currency'
+    : String(input?.type || existing?.type || 'text')
   if (!CUSTOM_FIELD_TYPES.includes(type)) throw new HttpError(422, 'Choose a valid field type')
 
   let options = []
@@ -65,7 +69,6 @@ function normaliseDefinition(input, { existing = null } = {}) {
     if (options.length > 100) throw new HttpError(422, 'A dropdown can hold at most 100 options')
   }
 
-  const module = String(existing?.module || input?.module || 'assessments')
   const required = ['assessments', 'software', 'hardware'].includes(module)
     ? 0
     : input?.required === true || input?.required === 'true' || input?.required === 1

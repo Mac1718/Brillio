@@ -70,22 +70,29 @@ export const downloadSelectionZip = (module, ids, fallback) =>
  * the stored rows, so the file always matches the database rather than the
  * rows a browser tab happens to be holding.
  */
-export function downloadBudgetExcel(scope, { ids = [], search = '' } = {}) {
+const hasBudgetFilters = (filters = {}) => Object.values(filters).some((filter) => String(filter?.value || '').trim() || String(filter?.valueTo || '').trim())
+const addBudgetFilters = (params, filters) => {
+  if (hasBudgetFilters(filters)) params.set('columnFilters', JSON.stringify(filters))
+}
+
+export function downloadBudgetExcel(scope, { ids = [], search = '', columnFilters = {} } = {}) {
   const params = new URLSearchParams({ download: 'all', format: 'xlsx' })
   if (scope === 'selected') {
     if (!ids.length) throw new Error('Select at least one Budget record to export')
     params.set('ids', ids.join(','))
   }
   if (scope === 'filtered') {
-    if (!search) throw new Error('Enter a search to export filtered Budget records')
-    params.set('search', search)
+    if (!search && !hasBudgetFilters(columnFilters)) throw new Error('Apply a search or column filter to export filtered Budget records')
+    if (search) params.set('search', search)
+    addBudgetFilters(params, columnFilters)
   }
   return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: 'Application_Budget_Data.xlsx' })
 }
 
-export function downloadBudgetSource(format, { search = '' } = {}) {
+export function downloadBudgetSource(format, { search = '', columnFilters = {} } = {}) {
   const params = new URLSearchParams({ download: 'all', format })
   if (search) params.set('search', search)
+  addBudgetFilters(params, columnFilters)
   return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: `Application_Budget_Data.${format}` })
 }
 
@@ -141,15 +148,16 @@ export function downloadHardwareRecord(recordId, format = 'pdf') {
   })
 }
 
-export function downloadBudgetColumn(columnKey, { ids = [], search = '' } = {}) {
-  return downloadBudgetColumns([columnKey], { ids, search })
+export function downloadBudgetColumn(columnKey, { ids = [], search = '', columnFilters = {} } = {}) {
+  return downloadBudgetColumns([columnKey], { ids, search, columnFilters })
 }
 
-export function downloadBudgetColumns(columnKeys, { ids = [], search = '' } = {}) {
+export function downloadBudgetColumns(columnKeys, { ids = [], search = '', columnFilters = {} } = {}) {
   const keys = [...new Set(columnKeys.filter((key) => typeof key === 'string' && key))]
   if (!keys.length) throw new Error('Select at least one Budget column to download')
   const params = new URLSearchParams({ download: 'column', columnKeys: keys.join(',') })
   if (ids.length) params.set('ids', ids.join(','))
   if (search) params.set('search', search)
+  addBudgetFilters(params, columnFilters)
   return downloadBlob(`/assessments/source?${params.toString()}`, { fallback: 'Budget-selected-columns.xlsx' })
 }

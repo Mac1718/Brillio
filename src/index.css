@@ -1,4 +1,4 @@
-@import 'tailwindcss';
+﻿@import 'tailwindcss';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -955,6 +955,8 @@ textarea {
   box-shadow: -20px 0 60px rgba(0, 0, 0, 0.2);
   animation: slideIn 0.22s cubic-bezier(0.32, 0.72, 0.28, 1) both;
 }
+.drawer > :first-child { flex: 0 0 auto; }
+.drawer > .flex-1.overflow-y-auto { min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 @keyframes slideIn {
   from {
     transform: translateX(24px);
@@ -1083,7 +1085,7 @@ textarea {
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; }
 .filter-bar .input-group { flex: 1 1 250px; }
 
-/* Excel Center — Export panel.
+/* Excel Center â€” Export panel.
    The panel is inset by the same 20px as the card header, so the eyebrow
    labels, selects, buttons and note share one left edge. Controls are laid out
    with auto-fit grids (equal widths, equal 36px height) that reflow to two or
@@ -1180,19 +1182,22 @@ textarea {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 28px 14px;
+  padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: rgba(3, 7, 4, 0.55);
   backdrop-filter: blur(2px);
 }
 .modal {
   width: 100%;
   max-width: 620px;
+  min-height: 0;
   /* Auto margins centre a short dialog in the viewport and collapse to zero
      when the content is taller than the screen, so nothing is clipped. */
   margin: auto;
-  max-height: calc(100vh - 56px);
-  max-height: calc(100dvh - 56px);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--panel);
@@ -1202,11 +1207,17 @@ textarea {
   flex-direction: column;
 }
 .modal-lg { max-width: 860px; }
-.modal-head { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--border); }
+.modal-head { position: sticky; top: 0; z-index: 3; flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .modal-head h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.012em; }
-.modal-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px 18px; overflow: auto; }
-.modal-actions { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.modal-body { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px 18px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; -webkit-overflow-scrolling: touch; }
+.modal > form:not(.modal-body) { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
+.modal > form:not(.modal-body) > .modal-body { flex: 1 1 auto; min-height: 0; }
+.modal-actions { position: sticky; bottom: 0; z-index: 2; flex: 0 0 auto; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 0; padding: 12px 18px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--panel); }
 .body-modal-open { overflow: hidden; }
+body:has(.modal-overlay),
+body:has(.abc-overlay),
+body:has(.drawer-scrim),
+body:has(.vendor-drawer) { overflow: hidden; overscroll-behavior: none; }
 .download-data-overlay { align-items: center; overflow-y: auto; padding: 16px; }
 .download-data-modal { max-height: calc(100vh - 32px); margin: auto 0; }
 .download-data-modal .modal-body { min-height: 0; overflow-y: auto; }
@@ -1321,7 +1332,7 @@ textarea {
 }
 
 /* ---------------------------------------------------------------- */
-/* Login — cinematic motorsport theme                                */
+/* Login â€” cinematic motorsport theme                                */
 /* ---------------------------------------------------------------- */
 
 .login-shell {
@@ -3051,23 +3062,27 @@ textarea {
 .vendor-drawer {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 60;
   width: min(420px, 100vw);
+  max-height: 100vh;
+  max-height: 100dvh;
   display: flex; flex-direction: column;
   background: linear-gradient(180deg, #0b1220 0%, #0a0f1a 100%);
   border-left: 1px solid var(--border-strong);
   box-shadow: -24px 0 60px rgba(2, 6, 14, 0.55);
   animation: drawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
   color: var(--text);
-  overflow-y: auto;
+  overflow: hidden;
 }
 @keyframes drawerIn { from { transform: translateX(18px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 .vendor-drawer-head {
+  position: sticky; top: 0; z-index: 2; flex: 0 0 auto;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 14px 18px; border-bottom: 1px solid var(--border);
+  background: var(--panel);
 }
 .vendor-drawer-kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
 .vendor-drawer-loading { display: flex; align-items: center; gap: 8px; padding: 22px 18px; font-size: 12px; color: var(--text-3); }
 .vendor-drawer-error { margin: 16px 18px; padding: 10px 12px; border-radius: 9px; background: var(--red-soft); color: var(--red); font-size: 12px; }
-.vendor-drawer-body { padding: 16px 18px 26px; display: flex; flex-direction: column; gap: 16px; }
+.vendor-drawer-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 16px 18px 26px; display: flex; flex-direction: column; gap: 16px; }
 .vendor-drawer-title h3 { font-size: 18px; font-weight: 650; letter-spacing: -0.02em; }
 .vendor-drawer-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 7px; font-size: 10.5px; color: var(--text-3); }
 .vendor-drawer-section { border-top: 1px solid var(--border); padding-top: 13px; }
@@ -3092,7 +3107,7 @@ textarea {
 }
 
 /* ---------------------------------------------------------------- */
-/* Global Vendor Intelligence — cinematic country map                 */
+/* Global Vendor Intelligence â€” cinematic country map                 */
 /* ---------------------------------------------------------------- */
 
 /* The stage is deep, quiet space: the planet is the only bright object. */
@@ -3654,7 +3669,7 @@ textarea {
   font-size: 11.5px;
 }
 
-/* Budget → Records: the full, sheet-ordered table. */
+/* Budget â†’ Records: the full, sheet-ordered table. */
 .source-table-wrap {
   overflow: auto;
   max-height: 68vh;
@@ -3679,6 +3694,60 @@ textarea {
   padding: 0 34px 0 36px;
   line-height: normal;
 }
+.budget-filter-toolbar { align-items: center; }
+.budget-filter-toggle { flex: 0 0 auto; min-height: 36px; height: 36px; gap: 7px; line-height: 1; }
+.budget-filter-toggle svg { display: block; flex: 0 0 auto; }
+.budget-column-filter-panel {
+  padding: 14px 20px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.budget-column-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 650;
+}
+.budget-column-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: end;
+  gap: 12px 14px;
+}
+.budget-column-filter {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.budget-column-filter > span:first-child {
+  min-height: 1.3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.budget-column-filter .input,
+.budget-column-filter .select { box-sizing: border-box; min-width: 0; height: 36px; }
+.budget-range-filter,
+.budget-number-filter {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+.budget-range-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.budget-number-filter { grid-template-columns: minmax(105px, 0.95fr) minmax(0, 1fr); }
+.budget-number-filter:has(input:nth-of-type(2)) { grid-template-columns: minmax(100px, 0.95fr) repeat(2, minmax(0, 1fr)); }
+.budget-range-filter > *,
+.budget-number-filter > * { width: 100%; min-width: 0; }
 .source-table {
   border-collapse: separate;
   border-spacing: 0;
@@ -3877,4 +3946,39 @@ textarea {
   overflow-x: auto;
   overflow-y: hidden;
   background: var(--panel);
+}
+
+/* Compact Budget currency circles and saved Spend FY overview. */
+.budget-highlight-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.budget-currency-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.budget-currency-card { display: flex; min-width: 0; align-items: center; gap: 13px; padding: 14px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: 0 8px 24px rgba(15, 23, 42, 0.035); }
+.budget-currency-ring { position: relative; display: grid; width: 84px; height: 84px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: conic-gradient(var(--ring-color) var(--budget-progress), var(--border) var(--budget-progress)); }
+.budget-currency-ring::before { position: absolute; width: 68px; height: 68px; border-radius: 50%; background: var(--surface); content: ''; }
+.budget-currency-card.inr { --ring-color: #d0a72c; --currency-color: #a47c09; }
+.budget-currency-card.usd { --ring-color: #3478e5; --currency-color: #2866c7; }
+.budget-currency-core { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--currency-color); }
+.budget-currency-code { font-size: 10px; font-weight: 800; letter-spacing: .08em; }
+.budget-currency-label { color: var(--text-2); font-size: 11px; font-weight: 600; }
+.budget-currency-value { overflow: hidden; margin-top: 3px; color: var(--text); font-size: clamp(14px, 1.4vw, 19px); font-variant-numeric: tabular-nums; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.budget-currency-foot { margin-top: 4px; color: var(--text-3); font-size: 10px; }
+.budget-spend-card { min-width: 0; padding: 13px 15px; }
+.budget-spend-row, .budget-spend-total { display: grid; grid-template-columns: minmax(70px, 1fr) auto 48px; align-items: center; gap: 9px; font-size: 11.5px; }
+.budget-spend-row > span { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.budget-spend-row strong, .budget-spend-total strong { text-align: right; font-variant-numeric: tabular-nums; }
+.budget-spend-row small { color: var(--text-3); text-align: right; }
+.budget-spend-dot { width: 7px; height: 7px; border-radius: 50%; background: #3478e5; }
+.budget-spend-dot.opex { background: #13a879; }
+.budget-spend-total { margin-top: 3px; padding-top: 7px; border-top: 1px solid var(--border); font-weight: 700; }
+.budget-spend-total span { color: var(--text-2); }
+.budget-spend-bar { display: flex; height: 5px; overflow: hidden; margin-top: 9px; border-radius: 999px; background: var(--surface-3); }
+.budget-spend-bar span:first-child { background: #3478e5; }
+.budget-spend-bar span:last-child { background: #13a879; }
+.budget-rate-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text-2); font-size: 11px; }
+.budget-rate-row strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.budget-rate-updated { color: var(--text-3); font-size: 10px; }
+@media (max-width: 620px) {
+  .budget-currency-grid { gap: 7px; }
+  .budget-currency-card { flex-direction: column; align-items: flex-start; gap: 7px; padding: 10px; }
+  .budget-currency-ring { width: 68px; height: 68px; }
+  .budget-currency-ring::before { width: 54px; height: 54px; }
 }

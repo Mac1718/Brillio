@@ -64,7 +64,7 @@ const NAV_GROUPS = [
   },
 ]
 
-const ROLE_LABEL = { admin: 'Administrator', manager: 'Manager', user: 'Read-only user' }
+const ROLE_LABEL = { admin: 'Administrator', manager: 'Manager', user: 'Read-only user', engineer: 'Engineer' }
 
 export default function Sidebar({
   page,
@@ -72,6 +72,7 @@ export default function Sidebar({
   assetCount,
   recordCount,
   isAdmin,
+  isEngineer = false,
   user,
   onLogout,
   open,
@@ -97,8 +98,8 @@ export default function Sidebar({
         </div>
 
         <nav className="nav-scroll">
-          {NAV_GROUPS.map((group) => {
-            const items = group.items.filter((item) => !item.admin || isAdmin)
+          {(isEngineer ? NAV_GROUPS.filter((group) => group.items.some((item) => item.id === 'hardware')) : NAV_GROUPS).map((group) => {
+            const items = group.items.filter((item) => (isEngineer ? item.id === 'hardware' : !item.admin || isAdmin))
             if (!items.length) return null
             return (
               <div key={group.label}>

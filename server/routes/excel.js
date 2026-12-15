@@ -10,6 +10,8 @@ import { buildWorkbook } from '../lib/excelWorkbook.js'
 import { ASSET_FIELDS, normalizeHeader } from '../../src/lib/fields.js'
 import { classificationFromPoDate, dedupeKeyFor, normalizeAssessment } from '../lib/validate.js'
 import { classifyCostType } from '../lib/costType.js'
+import { assessmentFinancialYear } from '../lib/budget.js'
+import { financialYearLabelStart, financialYearSpendValue } from '../lib/fySpend.js'
 import { normalisePeriods, parsePeriodHeader, periodKeyOf, periodSignature } from '../../src/lib/periods.js'
 import { mergeMappedPeriods, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
 import { customValuesForRecords, listCustomColumns, createCustomColumn, saveCustomValues } from '../lib/customFields.js'
@@ -94,7 +96,14 @@ router.get('/export', async (req, res, next) => {
 
     const customColumns = isTemplate ? [] : await listCustomColumns('assessments')
     const values = isTemplate ? {} : await customValuesForRecords(records.map((record) => record.id))
-    const withCustom = isTemplate ? [] : attachCustom(records, values)
+    const withCustom = isTemplate ? [] : attachCustom(records, values).map((record) => ({
+      ...record,
+      dynamicFySpend: financialYearSpendValue(record.custom, customColumns, record.assessmentYear),
+    }))
+    if (!isTemplate) {
+      const spendById = new Map(withCustom.map((record) => [record.id, record.dynamicFySpend]))
+      records = records.map((record) => ({ ...record, dynamicFySpend: spendById.get(record.id) || 0 }))
+    }
 
     const actualCost = (record, label) =>
       (record.periods || [])
@@ -114,7 +123,7 @@ router.get('/export', async (req, res, next) => {
         name: label,
         records: bucket.length,
         budget: Math.round(sum('totalBudgetFy') * 100) / 100,
-        spend: Math.round(sum('spendFy') * 100) / 100,
+        spend: Math.round(bucket.reduce((total, record) => total + Number(record.dynamicFySpend || 0), 0) * 100) / 100,
         cost: Math.round(bucket.reduce((total, record) => total + actualCost(record, label), 0) * 100) / 100,
         savings: Math.round(sum('savings') * 100) / 100,
         excess: Math.round(sum('excess') * 100) / 100,
@@ -322,6 +331,7 @@ async function analyseSync(buffer, fileName) {
 
   const ids = parsed.rows.map((row) => String(row.cells[parsed.recordIdColumn] ?? '').trim()).filter(Boolean)
   const existing = await loadExisting([...new Set(ids)])
+  const existingCustomValues = await customValuesForRecords([...existing.keys()])
   const existingKeys = new Set(
     (await query("SELECT dedupe_key FROM assessments WHERE dedupe_key IS NOT NULL AND dedupe_key <> ''")).map((row) => row.dedupe_key),
   )
@@ -347,6 +357,7 @@ async function analyseSync(buffer, fileName) {
       changes: [],
       record: null,
       current: null,
+      currentCustom: {},
       custom: {},
       // The row exactly as it appears in the uploaded sheet, kept so the
       // original columns can be shown in View Records without re-reading it.
@@ -397,6 +408,7 @@ async function analyseSync(buffer, fileName) {
       result.changes = changes
       result.record = normalised.record
       result.current = current
+      result.currentCustom = existingCustomValues[current.id] || {}
       result.periods = normalised.record.periods
       result.label = before.assetId || before.name || before.projectName || before.memo || recordId.slice(0, 8)
       result.action = changes.length ? 'update' : 'skip'
@@ -426,9 +438,17 @@ async function analyseSync(buffer, fileName) {
 
     parsed.custom.forEach((entry) => {
       const value = row.cells[entry.index]
-      if (value === '' || value == null) return
+      if ((value === '' || value == null) && !financialYearLabelStart(entry.label)) return
       result.custom[entry.key || `label:${entry.label}`] = entry.key ? value : { label: entry.label, value }
     })
+
+    if (result.action === 'skip' && Object.entries(result.custom).some(([key, value]) => {
+      const nextValue = typeof value === 'object' ? value.value : value
+      return String(result.currentCustom[key] ?? '') !== String(nextValue ?? '')
+    })) {
+      result.action = 'update'
+      result.changes.push({ field: 'custom', label: 'Dynamic/custom columns', from: null, to: 'Updated from Excel' })
+    }
 
     results.push(result)
   }
@@ -498,7 +518,7 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
         if (typeof value !== 'object') continue
         if (columnByLabel.has(normalizeHeader(value.label))) continue
         const column = await createCustomColumn(
-          { module: 'assessments', label: value.label, type: inferCustomType([value.value]) },
+          { module: 'assessments', label: value.label, type: financialYearLabelStart(value.label) ? 'currency' : inferCustomType([value.value]) },
           req.user,
         )
         columnByLabel.set(normalizeHeader(column.label), column)
@@ -517,6 +537,7 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
       })
       result.custom = next
     })
+    const spendColumns = await listCustomColumns('assessments')
 
     const now = new Date().toISOString()
     const importId = crypto.randomUUID()
@@ -551,6 +572,10 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
         }
 
         if (result.action === 'update') {
+          const previousYear = assessmentFinancialYear(Number(result.current.assessment_year))
+          const nextYear = assessmentFinancialYear(Number(record.assessmentYear))
+          const previousAllocation = financialYearSpendValue(result.currentCustom, spendColumns, Number(result.current.assessment_year))
+          const nextAllocation = financialYearSpendValue({ ...result.currentCustom, ...result.custom }, spendColumns, Number(record.assessmentYear))
           await scoped.query(UPDATE_SQL, updateValues(record, vendorId, record.dedupeKey, now, result.current.id))
           // The record's source snapshot follows the workbook it was last
           // imported from, so its headers and cells always line up.
@@ -563,6 +588,28 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
               result.current.id,
             ],
           )
+          // The saved assessment row is the allocation source of truth. Record
+          // only the delta so an edited/reimported workbook is never deducted
+          // a second time, and move the amount between years when PO Date moves.
+          const allocationChanges = previousYear === nextYear
+            ? [{ year: previousYear, previous: previousAllocation, next: nextAllocation }]
+            : [
+                { year: previousYear, previous: previousAllocation, next: 0 },
+                { year: nextYear, previous: 0, next: nextAllocation },
+              ]
+          for (const change of allocationChanges) {
+            if (!change.year) continue
+            const difference = Math.round((change.next - change.previous) * 100) / 100
+            if (!difference) continue
+            await scoped.query(
+              `INSERT INTO budget_transactions
+                 (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at)
+               VALUES (?, ?, 'allocation', ?, ?, ?, ?, ?, 'Excel Reimport', ?, ?, ?, ?, ?)`,
+              [crypto.randomUUID(), change.year, difference, change.previous, change.next, difference,
+                difference > 0 ? 'Dynamic FY expenditure increased by Excel reimport' : 'Dynamic FY expenditure reduced by Excel reimport',
+                req.user.id, req.user.name, req.user.role, record.projectId || result.current.project_id || null, now],
+            )
+          }
           await writeAudit(scoped, {
             module: 'assessments',
             recordId: result.current.id,
@@ -610,14 +657,26 @@ router.post('/commit', requireWrite, upload.single('file'), async (req, res, nex
           const saved = await saveCustomValues(scoped, result.record.id || result.current.id, result.custom, req.user)
           if (saved.errors.length) result.warnings.push(...saved.errors)
         }
+        if (result.action === 'create') {
+          const financialYear = assessmentFinancialYear(Number(result.record.assessmentYear))
+          const amount = financialYearSpendValue(result.custom, spendColumns, Number(result.record.assessmentYear))
+          if (financialYear && amount) {
+            await scoped.query(
+              `INSERT INTO budget_transactions
+                 (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at)
+               VALUES (?, ?, 'allocation', ?, 0, ?, ?, 'Dynamic FY expenditure imported from Excel', 'Excel Import', ?, ?, ?, ?, ?)`,
+              [crypto.randomUUID(), financialYear, amount, amount, amount, req.user.id, req.user.name, req.user.role, result.record.projectId || null, now],
+            )
+          }
+        }
       }
 
       const warnings = analysis.results.flatMap((result) => result.warnings).slice(0, 50)
       await scoped.query(
         `INSERT INTO imports (id, file_name, file_size, stored_path, sheet_name,
            row_count, imported_count, duplicate_count, invalid_count, warnings, imported_by, created_at,
-           vendors_matched, vendors_created, headers)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           vendors_matched, vendors_created, headers, module)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assessments')`,
         [
           importId,
           req.file.originalname,

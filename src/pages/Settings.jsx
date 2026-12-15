@@ -5,8 +5,8 @@ import { useAuth } from '../auth/AuthContext'
 import { api } from '../lib/api'
 import appPackage from '../../package.json'
 
-const ROLE_LABEL = { admin: 'Administrator', manager: 'Manager', user: 'Read-only User' }
-const ROLE_TONE = { admin: 'brand', manager: 'amber', user: 'neutral' }
+const ROLE_LABEL = { admin: 'Administrator', manager: 'Manager', user: 'Read-only User', engineer: 'Engineer' }
+const ROLE_TONE = { admin: 'brand', manager: 'amber', user: 'neutral', engineer: 'blue' }
 
 function Notice({ children }) {
   return (

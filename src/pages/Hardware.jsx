@@ -41,7 +41,7 @@ const showCustom = (value, column) => {
 }
 
 export default function Hardware({ notify, refreshKey = 0, onChanged }) {
-  const { isAdmin } = useAuth()
+  const { canWriteHardware } = useAuth()
   const confirm = useConfirm()
   const [data, setData] = useState({ items: [], total: 0, allTotal: 0, facets: {}, customColumns: [] })
   const [customColumns, setCustomColumns] = useState([])
@@ -260,7 +260,7 @@ export default function Hardware({ notify, refreshKey = 0, onChanged }) {
         description="The Hardware register. Import a Hardware workbook, add or edit records and custom columns, filter the register, and export Excel or PDF. Hardware data is stored separately from Budget and SAM."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin ? (
+            {canWriteHardware ? (
               <>
                 <button type="button" className="btn" onClick={() => setColumnForm(true)}>
                   <Plus size={14} /> Add Column
@@ -300,7 +300,7 @@ export default function Hardware({ notify, refreshKey = 0, onChanged }) {
             <button type="button" className="btn" onClick={() => setColumnDownloadOpen(true)} disabled={loading || !data.total}>
               <Columns3 size={14} /> Download by Column
             </button>
-            {isAdmin ? (
+            {canWriteHardware ? (
               <button type="button" className="btn btn-primary" onClick={() => setEditing({})}>
                 <Plus size={14} /> Add Hardware
               </button>
@@ -513,7 +513,7 @@ export default function Hardware({ notify, refreshKey = 0, onChanged }) {
                       >
                         <Download size={13} />
                       </button>
-                      {isAdmin ? (
+                      {canWriteHardware ? (
                         <>
                           <button type="button" className="icon-btn" onClick={() => setEditing(item)} title="Edit record" aria-label={`Edit ${item.assetTag || 'record'}`}>
                             <Pencil size={13} />
@@ -577,7 +577,7 @@ export default function Hardware({ notify, refreshKey = 0, onChanged }) {
         count={selected.size}
         busy={bulk.busy}
         label={bulk.label}
-        canDelete={isAdmin}
+        canDelete={canWriteHardware}
         onDownload={async () => {
           try {
             const result = await downloadHardwareRecords('pdf', downloadFilters, null, { ids: [...selected] })
@@ -625,7 +625,7 @@ export default function Hardware({ notify, refreshKey = 0, onChanged }) {
               <button type="button" className="btn" onClick={() => setDetails(null)}>Close</button>
               <button type="button" className="btn" onClick={() => downloadOne(details, 'xlsx')}><FileSpreadsheet size={14} /> Excel</button>
               <button type="button" className="btn" onClick={() => downloadOne(details, 'pdf')}><FileText size={14} /> PDF</button>
-              {isAdmin ? (
+              {canWriteHardware ? (
                 <button type="button" className="btn btn-primary" onClick={() => { setDetails(null); setEditing(details) }}><Pencil size={14} /> Edit</button>
               ) : null}
             </div>

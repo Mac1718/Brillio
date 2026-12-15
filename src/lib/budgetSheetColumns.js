@@ -3,7 +3,7 @@ import { ASSET_FIELDS, normalizeHeader } from './fields.js'
 /**
  * The Budget Sheet's approved columns, in the approved order.
  *
- * There are exactly 24: twenty standard fields and the four approved quarterly
+ * There are exactly 23: nineteen standard fields and the four approved quarterly
  * columns of the FY 2026-27 template (Q1'26 A … Q4'26 F). The generic
  * "Cost Q1…Q4" columns and the two derived difference columns are gone.
  *
@@ -30,7 +30,6 @@ export const BUDGET_SHEET_COLUMNS = [
   { key: 'pr', label: 'PR #', fieldKey: 'pr', recordKey: 'pr', aliases: ['PR #', 'PR', 'PR No', 'PR Number'], type: 'text', width: 120 },
   { key: 'prDate', label: 'PR Date', fieldKey: 'prDate', recordKey: 'prDate', aliases: ['PR Date'], type: 'date', width: 130 },
   { key: 'totalBudgetFy', label: 'Total Budget FY', fieldKey: 'totalBudgetFy', recordKey: 'totalBudgetFy', aliases: ['Total Budget FY'], type: 'currency', width: 160 },
-  { key: 'spendFy', label: 'Spend FY', fieldKey: 'spendFy', recordKey: 'spendFy', aliases: ['Spend FY', 'Spend'], type: 'currency', width: 130 },
   { key: 'savings', label: 'Savings', fieldKey: 'savings', recordKey: 'savings', aliases: ['Savings'], type: 'currency', width: 130 },
   { key: 'excess', label: 'Excess', fieldKey: 'excess', recordKey: 'excess', aliases: ['Excess'], type: 'currency', width: 130 },
   { key: 'q1_2026_actual', label: "Q1'26 A", quarter: 'Q1', year: 2026, valueType: 'actual', aliases: ["Q1'26 A", 'Q1 26 A', "Q1'26", 'Q1 26'], type: 'currency', width: 130 },

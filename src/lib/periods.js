@@ -147,6 +147,9 @@ function extractValueType(text) {
 export function parsePeriodHeader(header) {
   const text = String(header ?? '').trim().replace(/\s+\(\d+\)\s*$/, '').trim()
   if (!text) return null
+  // A plain FY YY heading is an actual expenditure column managed as a
+  // dynamic budget field. Explicit FY forecast headings remain period values.
+  if (/^FY\s*['’]?\s*\d{2,4}(?:\s*[-–/]\s*\d{2,4})?$/i.test(text)) return null
   const normalized = text.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim()
 
   if (/\bQ\s*[1-4]\s*[-–]\s*Q\s*[1-4]\b/i.test(text)) return null

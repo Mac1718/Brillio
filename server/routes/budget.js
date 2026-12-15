@@ -1,15 +1,16 @@
 import express from 'express'
 import crypto from 'node:crypto'
-import { one, query, tx } from '../db.js'
+import { one, query, tx, getDialect } from '../db.js'
 import { authenticate, requireAdmin, verifyPassword, hashPassword } from '../auth.js'
 import { sendEmail, isEmailConfigured } from '../lib/mailer.js'
 import { HttpError } from '../lib/http.js'
 import { financialYearLabel, assessmentFinancialYear, computeSummary, totalAllocations, listFinancialYears, getConfig } from '../lib/budget.js'
+import { totalFinancialYearSpend } from '../lib/fySpend.js'
 
 const router = express.Router()
 router.use(authenticate)
 
-const num = (value) => (value == null || value === '' || Number.isNaN(Number(value)) ? 0 : Number(value))
+const num = (value) => (value == null || value === '' || !Number.isFinite(Number(value)) ? 0 : Number(value))
 const round = (value) => Math.round(value * 100) / 100
 const money = (value) => round(num(value))
 
@@ -60,6 +61,22 @@ async function notifyManagers(transactionId, subject, body) {
   return { sent, failed, skipped }
 }
 
+async function lockedFinancialPosition(scoped, financialYear) {
+  const suffix = getDialect() === 'postgres' ? ' FOR UPDATE' : ''
+  const configs = await scoped.query(`SELECT * FROM annual_budgets WHERE financial_year = ?${suffix}`, [financialYear])
+  const config = configs[0]
+  if (!config) return null
+  const startYear = Number(String(financialYear).match(/FY\s*(\d{4})/)?.[1])
+  const allocations = await totalFinancialYearSpend(startYear)
+  const initial = num(config.initial_amount)
+  const additions = num(config.additions)
+  const deductions = num(config.deductions)
+  return {
+    config,
+    available: money(initial + additions - deductions - allocations),
+  }
+}
+
 function formatMoney(value) {
   return `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
@@ -79,6 +96,55 @@ router.get('/years', async (req, res, next) => {
   try {
     const years = await listFinancialYears()
     res.json({ items: years })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.get('/exchange-rate', async (req, res, next) => {
+  try {
+    const row = await one("SELECT pair, rate, updated_by, updated_at FROM budget_exchange_rates WHERE pair = 'USD_INR'")
+    res.set('Cache-Control', 'private, no-store')
+    res.json({ pair: row?.pair || 'USD_INR', rate: Number(row?.rate || 82), updatedBy: row?.updated_by || null, updatedAt: row?.updated_at || null })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.get('/exchange-rate/history', requireAdmin, async (_req, res, next) => {
+  try {
+    const rows = await query("SELECT * FROM budget_exchange_rate_history WHERE pair = 'USD_INR' ORDER BY created_at DESC LIMIT 100")
+    res.json({ items: rows })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.put('/exchange-rate', requireAdmin, async (req, res, next) => {
+  try {
+    const rate = Number(req.body?.rate)
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 100000) {
+      return res.status(422).json({ error: 'Exchange rate must be a valid number greater than zero' })
+    }
+    const now = new Date().toISOString()
+    let previousRate = null
+    await tx(async (scoped) => {
+      const suffix = getDialect() === 'postgres' ? ' FOR UPDATE' : ''
+      const current = await scoped.query(`SELECT rate FROM budget_exchange_rates WHERE pair = 'USD_INR'${suffix}`)
+      previousRate = Number(current[0]?.rate ?? 82)
+      await scoped.query(
+        `INSERT INTO budget_exchange_rates (pair, rate, updated_by, updated_at) VALUES ('USD_INR', ?, ?, ?)
+         ON CONFLICT(pair) DO UPDATE SET rate = excluded.rate, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        [rate, req.user.id, now],
+      )
+      await scoped.query(
+        `INSERT INTO budget_exchange_rate_history
+           (id, pair, previous_rate, new_rate, updated_by, updated_by_name, updated_by_role, source, created_at)
+         VALUES (?, 'USD_INR', ?, ?, ?, ?, ?, 'Manual', ?)`,
+        [crypto.randomUUID(), previousRate, rate, req.user.id, req.user.name, req.user.role, now],
+      )
+    })
+    res.json({ pair: 'USD_INR', previousRate, rate, updatedBy: req.user.id, updatedAt: now })
   } catch (error) {
     next(error)
   }
@@ -136,7 +202,7 @@ router.post('/configure', requireAdmin, async (req, res, next) => {
     const fy = financialYearLabel(body.financialYear || body.year || body.fy)
     if (!fy) return res.status(422).json({ error: 'A valid financial year is required' })
     const amount = num(body.initialAmount ?? body.amount)
-    if (amount < 0) return res.status(422).json({ error: 'Initial budget cannot be negative' })
+    if (!Number.isFinite(Number(body.initialAmount ?? body.amount)) || amount < 0) return res.status(422).json({ error: 'Initial budget must be a valid non-negative number' })
     const user = await reauth(req, body)
     const now = new Date().toISOString()
     const existing = await getConfig(fy)
@@ -188,17 +254,15 @@ router.post('/funds/add', requireAdmin, async (req, res, next) => {
     const fy = financialYearLabel(body.financialYear || body.year || body.fy)
     if (!fy) return res.status(422).json({ error: 'A valid financial year is required' })
     const amount = num(body.amount)
-    if (amount <= 0) return res.status(422).json({ error: 'Amount must be greater than zero' })
+    if (!Number.isFinite(Number(body.amount)) || amount <= 0) return res.status(422).json({ error: 'Amount must be a valid number greater than zero' })
     const user = await reauth(req, body)
     const now = new Date().toISOString()
-    const cfg = await getConfig(fy)
-    if (!cfg) return res.status(404).json({ error: 'Configure the annual budget for this financial year first' })
-    const prevAvailable = (await computeSummary(fy)).availableBudget
-    const prevAdditions = money(cfg.additions)
-    const newAdditions = money(prevAdditions + amount)
-
     let txId
     await tx(async (scoped) => {
+      const position = await lockedFinancialPosition(scoped, fy)
+      if (!position) throw new HttpError(404, 'Configure the annual budget for this financial year first')
+      const prevAvailable = position.available
+      const newAdditions = money(num(position.config.additions) + amount)
       await scoped.query('UPDATE annual_budgets SET additions = ?, updated_at = ? WHERE financial_year = ?', [newAdditions, now, fy])
       txId = crypto.randomUUID()
       await scoped.query(
@@ -230,20 +294,16 @@ router.post('/funds/deduct', requireAdmin, async (req, res, next) => {
     const fy = financialYearLabel(body.financialYear || body.year || body.fy)
     if (!fy) return res.status(422).json({ error: 'A valid financial year is required' })
     const amount = num(body.amount)
-    if (amount <= 0) return res.status(422).json({ error: 'Amount must be greater than zero' })
+    if (!Number.isFinite(Number(body.amount)) || amount <= 0) return res.status(422).json({ error: 'Amount must be a valid number greater than zero' })
     const user = await reauth(req, body)
     const now = new Date().toISOString()
-    const cfg = await getConfig(fy)
-    if (!cfg) return res.status(404).json({ error: 'Configure the annual budget for this financial year first' })
-    const prevSummary = await computeSummary(fy)
-    if (amount > prevSummary.availableBudget) {
-      return res.status(422).json({ error: 'Deduction exceeds the available budget' })
-    }
-    const prevDeductions = money(cfg.deductions)
-    const newDeductions = money(prevDeductions + amount)
-
     let txId
     await tx(async (scoped) => {
+      const position = await lockedFinancialPosition(scoped, fy)
+      if (!position) throw new HttpError(404, 'Configure the annual budget for this financial year first')
+      if (amount > position.available) throw new HttpError(422, 'Deduction exceeds the available budget')
+      const prevAvailable = position.available
+      const newDeductions = money(num(position.config.deductions) + amount)
       await scoped.query('UPDATE annual_budgets SET deductions = ?, updated_at = ? WHERE financial_year = ?', [newDeductions, now, fy])
       txId = crypto.randomUUID()
       await scoped.query(
@@ -251,7 +311,7 @@ router.post('/funds/deduct', requireAdmin, async (req, res, next) => {
            (id, financial_year, type, amount, previous_value, new_value, difference, reason, reference, description, source, user_id, user_name, user_role, related_project, related_department, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          txId, fy, 'deduction', -amount, prevSummary.availableBudget, money(prevSummary.availableBudget - amount), -amount,
+          txId, fy, 'deduction', -amount, prevAvailable, money(prevAvailable - amount), -amount,
           body.reason || 'Funds deducted', body.reference || null, body.description || null, 'Manual',
           user.id, user.name, user.role, body.relatedProject || null, body.relatedDepartment || null, now,
         ],

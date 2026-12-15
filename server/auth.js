@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken'
 import { config } from './config.js'
 import { one } from './db.js'
 
-export const ROLES = ['admin', 'manager', 'user']
+export const ROLES = ['admin', 'manager', 'user', 'engineer']
 
 export const hashPassword = (password) => bcrypt.hash(password, 12)
 export const verifyPassword = (password, hash) => bcrypt.compare(password, hash)
@@ -60,6 +60,7 @@ export function requireRole(...roles) {
 
 export const requireAdmin = requireRole('admin')
 export const requireWrite = requireRole('admin')
+export const requireHardwareWrite = requireRole('admin', 'engineer')
 
 /** Simple in-memory throttling for credential endpoints. */
 export function rateLimit({ windowMs = 15 * 60 * 1000, max = 20 } = {}) {

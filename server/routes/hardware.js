@@ -2,7 +2,7 @@ import express from 'express'
 import crypto from 'node:crypto'
 import multer from 'multer'
 import * as XLSX from 'xlsx'
-import { authenticate, requireWrite } from '../auth.js'
+import { authenticate, requireHardwareWrite } from '../auth.js'
 import { one, query, tx } from '../db.js'
 import { config } from '../config.js'
 import { HttpError } from '../lib/http.js'
@@ -350,7 +350,7 @@ router.get('/isolation-report', async (req, res, next) => {
   }
 })
 
-router.post('/bulk-delete', requireWrite, async (req, res, next) => {
+router.post('/bulk-delete', requireHardwareWrite, async (req, res, next) => {
   try {
     const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).filter(Boolean))]
     if (!ids.length) throw new HttpError(422, 'Select at least one Hardware record')
@@ -453,7 +453,7 @@ async function shapedWithCustom(id) {
 const duplicateError = (existing) =>
   new HttpError(409, `A hardware record with this Asset Tag or Serial Number already exists (${existing.asset_id || existing.serial})`)
 
-router.post('/', requireWrite, async (req, res, next) => {
+router.post('/', requireHardwareWrite, async (req, res, next) => {
   try {
     const record = recordFrom(req.body)
     const clash = await one(
@@ -493,7 +493,7 @@ router.post('/', requireWrite, async (req, res, next) => {
   }
 })
 
-router.patch('/:id', requireWrite, async (req, res, next) => {
+router.patch('/:id', requireHardwareWrite, async (req, res, next) => {
   try {
     const existing = await one(`${selectSql} WHERE id = ?`, [req.params.id])
     if (!existing) throw new HttpError(404, 'Hardware record not found')
@@ -538,7 +538,7 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
   }
 })
 
-router.delete('/:id', requireWrite, async (req, res, next) => {
+router.delete('/:id', requireHardwareWrite, async (req, res, next) => {
   try {
     const existing = await one(`${selectSql} WHERE id = ?`, [req.params.id])
     if (!existing) throw new HttpError(404, 'Hardware record not found')
@@ -582,7 +582,7 @@ function requireHardwareModule(req, res, next) {
 
 const existingRows = () => query('SELECT * FROM hardware_assets')
 
-router.post('/import/preview', requireWrite, upload.single('file'), requireHardwareModule, async (req, res, next) => {
+router.post('/import/preview', requireHardwareWrite, upload.single('file'), requireHardwareModule, async (req, res, next) => {
   try {
     if (!req.file || !isAcceptedFileName(req.file.originalname)) {
       throw new HttpError(422, 'Choose an .xlsx, .xls or .csv Hardware workbook')
@@ -605,7 +605,7 @@ router.post('/import/preview', requireWrite, upload.single('file'), requireHardw
   }
 })
 
-router.post('/import/commit', requireWrite, upload.single('file'), requireHardwareModule, async (req, res, next) => {
+router.post('/import/commit', requireHardwareWrite, upload.single('file'), requireHardwareModule, async (req, res, next) => {
   let stored = null
   try {
     if (!req.file || !isAcceptedFileName(req.file.originalname)) {
@@ -698,7 +698,7 @@ router.post('/import/commit', requireWrite, upload.single('file'), requireHardwa
  * Legacy direct import kept for older bookmarks and clients. New uploads use
  * the preview/commit pair above; both write only to hardware_assets.
  */
-router.post('/import', requireWrite, upload.single('file'), async (req, res, next) => {
+router.post('/import', requireHardwareWrite, upload.single('file'), async (req, res, next) => {
   try {
     if (!req.file || !isAcceptedFileName(req.file.originalname)) throw new HttpError(422, 'Choose an .xlsx, .xls or .csv hardware workbook')
     const sheets = parseWorkbook(req.file.buffer, req.file.originalname)

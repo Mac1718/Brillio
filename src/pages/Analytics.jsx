@@ -335,7 +335,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
 
           {financial?.hasFinancialData ? (
             <>
-              <SectionTitle hint="Read from the recorded fields — budget, spend, savings and excess are never recalculated">
+              <SectionTitle hint="Expenditure comes from the selected financial-year column; budget, savings and excess use their recorded fields">
                 Financials · {filters.year || 'all years'}
               </SectionTitle>
 
@@ -348,7 +348,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
                   foot={`Actual ${formatCurrency(financial.totals.costTotal, currency, true)} · Forecast ${formatCurrency(financial.totals.forecastTotal, currency, true)}`}
                 />
                 <KpiCard
-                  label="Spend FY"
+                  label={`FY ${String(year || '').slice(-2)} expenditure`}
                   value={formatCurrency(financial.totals.spend, currency, true)}
                   tone="green"
                   icon={TrendingUp}
@@ -447,7 +447,7 @@ export default function Analytics({ refreshKey = 0, settings }) {
             <Card className="mt-4">
               <CardHeader title="Financial Analytics" subtitle="Year-wise quarterly costs, budget and spend by department, vendor, project and category" />
               <div className="p-4 text-[12px] muted">
-                No financial values are recorded for the selected filters yet. Add year-wise quarterly columns, Total Budget FY, Spend FY, Savings or Excess
+                No financial values are recorded for the selected filters yet. Add the selected FY column, year-wise quarterly columns, Total Budget FY, Savings or Excess
                 through manual entry or an Excel import and the quarterly comparisons appear here.
               </div>
             </Card>

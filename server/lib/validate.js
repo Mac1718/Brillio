@@ -412,7 +412,7 @@ export function validateUser({ name, email, password, role }, { partial = false 
   }
   if (!partial || role !== undefined) {
     if (!role) errors.role = 'Choose a role'
-    else if (!['admin', 'manager', 'user'].includes(role)) errors.role = 'Choose a valid role'
+    else if (!['admin', 'manager', 'user', 'engineer'].includes(role)) errors.role = 'Choose a valid role'
   }
   return errors
 }

@@ -5,6 +5,7 @@ import { classificationFromPoDate } from '../lib/validate.js'
 import { classifyCostType } from '../lib/costType.js'
 import { buildPeriodColumns, parsePeriodHeader } from '../../src/lib/periods.js'
 import { periodsForRecords } from '../lib/periodStore.js'
+import { dynamicFinancialYears, financialYearSpendByRecord } from '../lib/fySpend.js'
 
 const router = express.Router()
 router.use(authenticate)
@@ -78,7 +79,7 @@ router.get('/summary', async (req, res, next) => {
       `SELECT a.id AS id, a.po_date AS po_date, a.source_headers AS source_headers, a.cost_type AS cost_type,
               a.department AS department, a.project_id AS project_id, a.project_name AS project_name,
               a.vendor_name AS vendor_name, a.category AS category,
-              a.total_budget_fy AS budget, a.spend_fy AS spend, a.savings AS savings, a.excess AS excess
+              a.total_budget_fy AS budget, a.savings AS savings, a.excess AS excess
        FROM assessments a`,
     )
     const periodMap = await periodsForRecords(rows.map((row) => row.id))
@@ -111,8 +112,13 @@ router.get('/summary', async (req, res, next) => {
       ...classified.map((row) => row.year).filter((value) => value != null),
       ...allPeriods.map((period) => Number(period.year)).filter(Number.isInteger),
       ...headerPeriods.map((period) => Number(period.year)).filter(Number.isInteger),
+      ...await dynamicFinancialYears(),
     ])].sort((a, b) => b - a)
     const year = yearParam != null && Number.isFinite(yearParam) ? yearParam : availableYears[0] ?? null
+    const annualSpend = year == null ? {} : await financialYearSpendByRecord(year)
+    classified.forEach((row) => {
+      row.spend = annualSpend[row.id] ?? null
+    })
 
     // Amounts for the selected reporting year only. A quarter with no stored
     // value stays null so the chart shows a gap instead of a zero.
@@ -154,18 +160,19 @@ router.get('/summary', async (req, res, next) => {
     const yearRows = withCosts.filter((row) => year == null || row.year === year)
     const periodRows = yearRows.filter((row) => (quarter ? row.quarter === quarter : true))
     const scoped = type ? periodRows.filter((row) => row.type === type) : periodRows
+    const spendScope = classified.filter((row) => row.spend != null && (!type || row.type === type) && (!quarter || row.quarter === quarter))
 
     const totals = scoped.reduce(
       (acc, row) => {
         acc.records += 1
         acc.budget += row.budget
-        acc.spend += row.spend
         acc.savings += row.savings
         acc.excess += row.excess
         return acc
       },
       { records: 0, budget: 0, spend: 0, savings: 0, excess: 0 },
     )
+    totals.spend = money(spendScope.reduce((total, row) => total + num(row.spend), 0))
 
     // Quarterly and forecast amounts belong to the year they are recorded in,
     // not to the record's PO year, so a 2027 quarter is reported under FY 2027
@@ -203,7 +210,9 @@ router.get('/summary', async (req, res, next) => {
       const bucket = splitScope.filter((row) => row.type === label)
       const costBucket = costScope.filter((row) => row.type === label)
       const bucketBudget = money(bucket.reduce((total, row) => total + row.budget, 0))
-      const bucketSpend = money(bucket.reduce((total, row) => total + row.spend, 0))
+      const bucketSpend = money(classified
+        .filter((row) => row.type === label && row.spend != null && (!quarter || row.quarter === quarter))
+        .reduce((total, row) => total + row.spend, 0))
       return {
         name: label,
         records: bucket.length,
@@ -241,8 +250,9 @@ router.get('/summary', async (req, res, next) => {
     const coverageKeys = ['budget', 'spend', 'savings', 'excess', 'department', 'project']
     const coverage = Object.fromEntries(coverageKeys.map((key) => [key, 0]))
     scoped.forEach((row) => {
-      coverageKeys.forEach((key) => { if (row.present[key]) coverage[key] += 1 })
+      coverageKeys.filter((key) => key !== 'spend').forEach((key) => { if (row.present[key]) coverage[key] += 1 })
     })
+    coverage.spend = spendScope.length
     coverage.cost = costScope.filter((row) => row.periodCost != null).length
 
     // Quarterly expenditure comes from the year-wise periods of the selected

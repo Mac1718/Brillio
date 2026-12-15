@@ -12,6 +12,7 @@ import { api } from '../lib/api'
 import { formatCurrency, formatDate } from '../lib/format'
 import { useAuth } from '../auth/AuthContext'
 import BudgetControlCenter from '../components/BudgetControlCenter'
+import BudgetFinancialHighlights from '../components/BudgetFinancialHighlights'
 
 /**
  * Budget (formerly Asset Inventory).
@@ -26,6 +27,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   const [columns, setColumns] = useState([])
   const [sourceColumns, setSourceColumns] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
+  const [columnFilters, setColumnFilters] = useState({})
   const [editingId, setEditingId] = useState(null)
   const [creating, setCreating] = useState(false)
   const [columnModal, setColumnModal] = useState(false)
@@ -81,13 +83,13 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
       notify?.('Select at least one record to export')
       return
     }
-    if (scope === 'filtered' && !searchTerm) {
-      notify?.('Enter a search to export filtered records')
+    if (scope === 'filtered' && !searchTerm && !Object.keys(columnFilters).length) {
+      notify?.('Apply a search or column filter to export filtered records')
       return
     }
     setBusy(scope)
     try {
-      const result = await downloadBudgetExcel(scope, { ids, search: searchTerm })
+      const result = await downloadBudgetExcel(scope, { ids, search: searchTerm, columnFilters })
       notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported to ${result.filename}`)
       if (scope === 'selected') setSelectedIds(new Set())
     } catch (err) {
@@ -101,7 +103,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
     if (busy || !columnKeys.length) return
     setBusy('column')
     try {
-      const result = await downloadBudgetColumns(columnKeys, { ids: [...selectedIds], search: searchTerm })
+      const result = await downloadBudgetColumns(columnKeys, { ids: [...selectedIds], search: searchTerm, columnFilters })
       notify?.(`${result.count || 0} record${result.count === 1 ? '' : 's'} exported for ${columnKeys.length} column${columnKeys.length === 1 ? '' : 's'} to ${result.filename}`)
     } finally {
       setBusy('')
@@ -109,13 +111,14 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
   }
 
   const downloadData = async (format) => {
-    const result = await downloadBudgetSource(format, { search: searchTerm })
+    const result = await downloadBudgetSource(format, { search: searchTerm, columnFilters })
     notify?.(`${result.count || 0} Budget record${result.count === 1 ? '' : 's'} downloaded as ${result.filename}`)
   }
 
   return (
     <div className="fade-in">
-      <BudgetControlCenter notify={notify} onChanged={afterChange} />
+      <BudgetFinancialHighlights refreshKey={refreshKey} notify={notify} />
+      <BudgetControlCenter notify={notify} onChanged={afterChange} refreshKey={refreshKey} />
       <PageHeader
         title="Budget"
         description={`Budget for “${dataset.fileName}” · ${dataset.sheetName}. Standard Budget columns appear first, followed by supported custom fields and year-wise quarter columns. Missing values display as “-”.`}
@@ -164,8 +167,8 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
               type="button"
               className="btn"
               onClick={() => exportExcel('filtered')}
-              disabled={Boolean(busy) || !searchTerm}
-              title={searchTerm ? `Export the ${searchTerm} results` : 'Search first to export a filtered set'}
+              disabled={Boolean(busy) || (!searchTerm && !Object.keys(columnFilters).length)}
+              title={searchTerm || Object.keys(columnFilters).length ? 'Export records matching active filters' : 'Search or filter first to export a filtered set'}
             >
               <FileSpreadsheet size={14} /> Export filtered
             </button>
@@ -214,6 +217,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
           onToggleSelected={toggleSelected}
           onToggleAllPage={toggleAllPage}
           onSearchTerm={setSearchTerm}
+          onFiltersChange={setColumnFilters}
           onColumnsChange={setSourceColumns}
           onEdit={setEditingId}
           onDownloadRecord={setRecordDownload}
@@ -225,6 +229,7 @@ export default function InventoryPage({ assets, dataset, settings, onSelect, not
             setCreating(false)
             afterChange()
           }}
+          onChanged={afterChange}
           onSelect={(id) => {
             const asset = assetById.get(id)
             if (asset) onSelect?.(asset)

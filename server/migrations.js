@@ -8,6 +8,8 @@ import { detectSheetStructure } from '../src/lib/excel.js'
 import { normalizeVendorName } from './lib/vendors.js'
 import { dedupeKeyFor } from './lib/validate.js'
 import { dedupeKeyForSoftware } from './lib/software.js'
+import { looksLikeHardwareWorkbook } from './lib/hardwareExcel.js'
+import { migrateLegacySpendFy } from './lib/fySpend.js'
 
 const migrations = [
   {
@@ -886,6 +888,68 @@ const migrations = [
       await exec("UPDATE imports SET module = 'assessments' WHERE module IS NULL OR TRIM(module) = ''")
       await exec('CREATE INDEX IF NOT EXISTS imports_module ON imports (module, created_at)')
     },
+  },
+  {
+    // Migration 024 had to give old, unscoped imports a module value. Some
+    // older Hardware uploads were stored in the shared imports table, so the
+    // default marked their headers as Budget metadata. Reclassify only rows
+    // whose persisted headers unambiguously identify a Hardware workbook.
+    // Records and files are retained; only the owning module metadata changes.
+    id: '025_reclassify_legacy_hardware_imports',
+    run: async () => {
+      const rows = await query("SELECT id, headers FROM imports WHERE module = 'assessments'")
+      for (const row of rows) {
+        let headers
+        try {
+          headers = JSON.parse(row.headers || '[]')
+        } catch {
+          continue
+        }
+        if (!looksLikeHardwareWorkbook(headers)) continue
+        await query("UPDATE imports SET module = 'hardware' WHERE id = ? AND module = 'assessments'", [row.id])
+      }
+    },
+  },
+  {
+    id: '026_budget_exchange_rate',
+    run: async () => {
+      await exec(`
+        CREATE TABLE IF NOT EXISTS budget_exchange_rates (
+          pair TEXT PRIMARY KEY,
+          rate REAL NOT NULL,
+          updated_by TEXT,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS budget_exchange_rate_history (
+          id TEXT PRIMARY KEY,
+          pair TEXT NOT NULL,
+          previous_rate REAL,
+          new_rate REAL NOT NULL,
+          updated_by TEXT,
+          updated_by_name TEXT,
+          updated_by_role TEXT,
+          source TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS budget_exchange_rate_history_pair
+          ON budget_exchange_rate_history (pair, created_at);
+      `)
+      const existing = await one("SELECT pair FROM budget_exchange_rates WHERE pair = 'USD_INR'")
+      if (!existing) {
+        const now = new Date().toISOString()
+        await query("INSERT INTO budget_exchange_rates (pair, rate, updated_at) VALUES ('USD_INR', 82, ?)", [now])
+        await query(
+          `INSERT INTO budget_exchange_rate_history
+             (id, pair, previous_rate, new_rate, updated_by, updated_by_name, updated_by_role, source, created_at)
+           VALUES (?, 'USD_INR', NULL, 82, NULL, 'System', 'system', 'Initial default', ?)`,
+          [crypto.randomUUID(), now],
+        )
+      }
+    },
+  },
+  {
+    id: '027_dynamic_fy_spend_columns',
+    run: async () => migrateLegacySpendFy(),
   },
 ]
 

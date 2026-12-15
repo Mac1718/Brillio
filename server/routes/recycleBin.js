@@ -25,7 +25,7 @@ router.get('/', async (req, res, next) => {
 
 router.post('/bulk-restore', async (req, res, next) => {
   try {
-    const result = await restoreRecords(req.body?.ids)
+    const result = await restoreRecords(req.body?.ids, req.user)
     res.json(result)
   } catch (error) {
     next(error)
@@ -34,7 +34,7 @@ router.post('/bulk-restore', async (req, res, next) => {
 
 router.post('/:id/restore', async (req, res, next) => {
   try {
-    const result = await restoreRecords([req.params.id])
+    const result = await restoreRecords([req.params.id], req.user)
     if (!result.restored) {
       return res.status(409).json({ error: result.failed[0]?.reason || 'This record could not be restored' })
     }

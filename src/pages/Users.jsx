@@ -8,9 +8,10 @@ const ROLE_OPTIONS = [
   { value: 'admin', label: 'Admin' },
   { value: 'manager', label: 'Manager' },
   { value: 'user', label: 'User' },
+  { value: 'engineer', label: 'Engineer' },
 ]
 
-const ROLE_TONE = { admin: 'brand', manager: 'amber', user: 'neutral' }
+const ROLE_TONE = { admin: 'brand', manager: 'amber', user: 'neutral', engineer: 'blue' }
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 const passwordProblem = (password) => {
@@ -424,6 +425,7 @@ export default function Users({ notify }) {
               <p><strong>Admin</strong> — manage users, vendors, assessments, Excel imports and all modules.</p>
               <p><strong>Manager</strong> — view dashboard, assessment records, reports and vendors. No writes.</p>
               <p><strong>User</strong> — read-only access to dashboard, assessments, vendors and reports.</p>
+              <p><strong>Engineer</strong> — Hardware &amp; Components only, including imports, records and Hardware custom columns.</p>
             </div>
           </div>
         </div>

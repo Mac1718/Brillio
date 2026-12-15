@@ -526,8 +526,10 @@
 .abc-overlay {
   position: fixed; inset: 0; z-index: 80;
   display: flex; align-items: flex-start; justify-content: center;
-  padding: clamp(16px, 7vh, 72px) 20px 20px;
-  overflow: auto;
+  padding: max(12px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: rgba(4, 10, 6, 0.52);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -539,8 +541,14 @@
   position: relative;
   width: 100%;
   max-width: 560px;
-  max-height: 92vh;
-  overflow: auto;
+  max-height: calc(100vh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  margin: auto 0;
+  overflow: hidden;
   border-radius: 20px;
   padding: 22px;
   color: var(--text);
@@ -555,10 +563,13 @@
 }
 @keyframes abcModalIn { from { opacity: 0; transform: translateY(18px) scale(0.97); } to { opacity: 1; transform: none; } }
 
-.abc-modal-narrow { max-width: 520px; padding: 0; overflow: hidden; }
+.abc-modal-narrow { max-width: 520px; min-height: 0; padding: 0; }
 
 .abc-modal-hero {
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -580,8 +591,28 @@
 .abc-modal-hero-text { min-width: 0; flex: 1; }
 .abc-modal-kicker { font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--abc-gold); }
 .abc-modal-hero .abc-modal-title { margin-top: 2px; }
-.abc-modal-body { padding: 16px 22px 2px; }
-.abc-modal-foot-pad { padding: 0 22px 20px; }
+.abc-modal-body {
+  /* Reserve the header and action row, then scroll only the form content. */
+  flex: 1 1 0%;
+  min-height: 0;
+  max-height: 100%;
+  padding: 16px 22px 14px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.abc-modal-foot-pad {
+  /* The modal is a column flex layout; this row stays visible outside the scroller. */
+  z-index: 2;
+  flex: 0 0 auto;
+  padding: 12px 22px max(16px, env(safe-area-inset-bottom));
+  margin-top: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
+}
 
 .abc-amount-block { margin-bottom: 12px; }
 .abc-amount-block > label { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin-bottom: 6px; }

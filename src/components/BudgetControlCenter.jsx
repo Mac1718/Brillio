@@ -74,7 +74,7 @@ const PARTICLES = [
 
 function Ring({ summary }) {
   const initial = Number(summary?.initialAmount) || 0
-  const allocated = Math.max(0, Number(summary?.totalAllocations) || 0)
+  const allocated = Math.max(0, Number(summary?.totalExpenditure ?? summary?.totalAllocations) || 0)
   const available = Math.max(0, Number(summary?.availableBudget) || 0)
   const total = Math.max(initial, allocated + available, 1)
   const allocFraction = Math.min(1, allocated / total)
@@ -168,7 +168,7 @@ function PercentMetric({ label, value, icon: Icon, color, soft, foot }) {
   )
 }
 
-export default function BudgetControlCenter({ notify, onChanged }) {
+export default function BudgetControlCenter({ notify, onChanged, refreshKey = 0 }) {
   const { user, isAdmin } = useAuth()
   const [years, setYears] = useState([])
   const [fy, setFy] = useState('')
@@ -178,11 +178,13 @@ export default function BudgetControlCenter({ notify, onChanged }) {
   const [emailStatus, setEmailStatus] = useState(null)
 
   const [configureOpen, setConfigureOpen] = useState(false)
+  const [operation, setOperation] = useState('configure')
   const [form, setForm] = useState({ amount: '', reason: '', reference: '', description: '' })
   const [authEmail, setAuthEmail] = useState(user?.email || '')
   const [authPassword, setAuthPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [success, setSuccess] = useState(false)
+  const summaryRequestRef = useRef(0)
 
   const loadYears = useCallback(async () => {
     try {
@@ -202,20 +204,26 @@ export default function BudgetControlCenter({ notify, onChanged }) {
   const loadSummary = useCallback(async (targetFy) => {
     const year = targetFy || fy
     if (!year) return
+    const requestId = ++summaryRequestRef.current
     setLoading(true)
     setError('')
     try {
       const data = await api.get(`/budget/summary?financialYear=${encodeURIComponent(year)}`)
-      setSummary(data)
+      if (requestId === summaryRequestRef.current) setSummary(data)
     } catch (err) {
-      setError(err.message)
+      if (requestId === summaryRequestRef.current) setError(err.message)
     } finally {
-      setLoading(false)
+      if (requestId === summaryRequestRef.current) setLoading(false)
     }
   }, [fy])
 
   useEffect(() => { loadYears() }, [loadYears])
-  useEffect(() => { if (fy) loadSummary(fy) }, [fy, loadSummary])
+  useEffect(() => { if (fy) loadSummary(fy) }, [fy, loadSummary, refreshKey])
+  useEffect(() => {
+    if (!configureOpen) return undefined
+    document.body.classList.add('body-modal-open')
+    return () => document.body.classList.remove('body-modal-open')
+  }, [configureOpen])
   useEffect(() => {
     api.get('/budget/email-status')
       .then((data) => setEmailStatus(data))
@@ -223,6 +231,7 @@ export default function BudgetControlCenter({ notify, onChanged }) {
   }, [])
 
   const openConfigure = () => {
+    setOperation('configure')
     setConfigureOpen(true)
     setSuccess(false)
     setBusy(false)
@@ -232,6 +241,16 @@ export default function BudgetControlCenter({ notify, onChanged }) {
       reference: '',
       description: '',
     })
+    setAuthEmail(user?.email || '')
+    setAuthPassword('')
+  }
+
+  const openFunds = (kind) => {
+    setOperation(kind)
+    setConfigureOpen(true)
+    setSuccess(false)
+    setBusy(false)
+    setForm({ amount: '', reason: '', reference: '', description: '' })
     setAuthEmail(user?.email || '')
     setAuthPassword('')
   }
@@ -246,9 +265,11 @@ export default function BudgetControlCenter({ notify, onChanged }) {
   const amountNumber = Number(String(form.amount).replace(/,/g, '')) || 0
   const preview = useMemo(() => {
     const available = Number(summary?.availableBudget) || 0
-    const projected = amountNumber + (Number(summary?.additions) || 0) - (Number(summary?.deductions) || 0) - (Number(summary?.totalAllocations) || 0)
+    const projected = operation === 'configure'
+      ? amountNumber + (Number(summary?.additions) || 0) - (Number(summary?.deductions) || 0) - (Number(summary?.totalAllocations) || 0)
+      : available + (operation === 'addition' ? amountNumber : -amountNumber)
     return { from: available, to: projected }
-  }, [amountNumber, summary])
+  }, [amountNumber, operation, summary])
 
   const submit = async () => {
     if (!authEmail || !authPassword) {
@@ -261,9 +282,12 @@ export default function BudgetControlCenter({ notify, onChanged }) {
     }
     setBusy(true)
     try {
-      const data = await api.post('/budget/configure', {
+      const endpoint = operation === 'configure'
+        ? '/budget/configure'
+        : operation === 'addition' ? '/budget/funds/add' : '/budget/funds/deduct'
+      const data = await api.post(endpoint, {
         financialYear: fy,
-        initialAmount: amountNumber,
+        ...(operation === 'configure' ? { initialAmount: amountNumber } : { amount: amountNumber }),
         reason: form.reason,
         reference: form.reference,
         description: form.description,
@@ -284,7 +308,7 @@ export default function BudgetControlCenter({ notify, onChanged }) {
   }
 
   const initial = Number(summary?.initialAmount) || 0
-  const allocated = Number(summary?.totalAllocations) || 0
+  const allocated = Number(summary?.totalExpenditure ?? summary?.totalAllocations) || 0
   const available = Number(summary?.availableBudget) || 0
   const utilization = summary?.utilizationPercent ?? 0
   const inFlowBase = Math.max(initial, allocated + available, 1)
@@ -319,9 +343,13 @@ export default function BudgetControlCenter({ notify, onChanged }) {
               <TrendingUp size={13} className={loading ? 'abc-spin-slow' : ''} /> Refresh
             </button>
             {isAdmin ? (
-              <button type="button" className="abc-btn abc-btn-gold" onClick={openConfigure}>
-                <Lock size={13} /> {summary?.configured ? 'Edit Annual Budget' : 'Configure Budget'}
-              </button>
+              <>
+                <button type="button" className="abc-btn abc-btn-ghost" onClick={() => openFunds('addition')}>Add Funds</button>
+                <button type="button" className="abc-btn abc-btn-ghost" onClick={() => openFunds('deduction')}>Deduct Funds</button>
+                <button type="button" className="abc-btn abc-btn-gold" onClick={openConfigure}>
+                  <Lock size={13} /> {summary?.configured ? 'Edit Annual Budget' : 'Configure Budget'}
+                </button>
+              </>
             ) : null}
           </div>
         </div>
@@ -337,7 +365,7 @@ export default function BudgetControlCenter({ notify, onChanged }) {
             <div className="abc-hero-sub">
               <span className="abc-util-pill"><TrendingUp size={12} /> {utilization}% utilized</span>
               <span>Available <strong style={{ color: 'var(--text)' }}>{money(available)}</strong></span>
-              <span className="faint">Allocated {money(allocated)}</span>
+              <span className="faint">Expenditure {money(allocated)}</span>
             </div>
           </div>
 
@@ -349,8 +377,13 @@ export default function BudgetControlCenter({ notify, onChanged }) {
         <div className="abc-metrics abc-metrics-four">
           <Metric label="Total Annual Budget" value={initial} icon={Wallet} color="#c9a227" soft="rgba(201,162,39,0.16)" foot={`Baseline for ${fy}`} />
           <Metric label="Available Budget" value={available} icon={Banknote} color="#14b866" soft="rgba(20,184,102,0.14)" foot="Remaining after allocations" />
-          <Metric label="Allocated" value={allocated} icon={TrendingUp} color="#2f6bff" soft="rgba(47,107,255,0.14)" foot={`${utilization}% of baseline`} />
+          <Metric label="Total Expenditure" value={allocated} icon={TrendingUp} color="#2f6bff" soft="rgba(47,107,255,0.14)" foot={`${utilization}% of baseline`} />
           <PercentMetric label="Utilization" value={utilization} icon={Sparkles} color="#7c5cff" soft="rgba(124,92,255,0.14)" foot="Share of the baseline allocated" />
+        </div>
+        <div className="abc-hero-sub" aria-label="Annual budget adjustments">
+          <span>Additional funds <strong style={{ color: 'var(--text)' }}>{money(summary?.additions)}</strong></span>
+          <span>Manual deductions <strong style={{ color: 'var(--text)' }}>{money(summary?.deductions)}</strong></span>
+          <span>FY expenditure <strong style={{ color: 'var(--text)' }}>{money(allocated)}</strong></span>
         </div>
 
         <div className="abc-compare">
@@ -369,12 +402,12 @@ export default function BudgetControlCenter({ notify, onChanged }) {
       </div>
 
       {configureOpen ? createPortal((
-        <div className="abc-overlay" role="dialog" aria-modal="true" aria-label="Configure annual budget" onClick={(e) => { if (e.target === e.currentTarget) closeModal() }}>
+        <div className="abc-overlay" role="dialog" aria-modal="true" aria-label={operation === 'configure' ? 'Configure annual budget' : operation === 'addition' ? 'Add funds' : 'Deduct funds'} onClick={(e) => { if (e.target === e.currentTarget) closeModal() }}>
           <div className="abc-modal abc-modal-narrow">
             {success ? (
               <div className="abc-success">
                 <span className="abc-success-ring"><Check size={30} strokeWidth={3} /></span>
-                <div className="abc-success-title">Annual budget updated</div>
+                <div className="abc-success-title">{operation === 'configure' ? 'Annual budget updated' : operation === 'addition' ? 'Funds added' : 'Funds deducted'}</div>
                 <div className="abc-success-sub">The financial position and audit trail are updated.</div>
               </div>
             ) : (
@@ -383,15 +416,15 @@ export default function BudgetControlCenter({ notify, onChanged }) {
                   <span className="abc-modal-emblem"><Lock size={18} strokeWidth={2} /></span>
                   <div className="abc-modal-hero-text">
                     <div className="abc-modal-kicker">Protected financial control</div>
-                    <div className="abc-modal-title">{summary?.configured ? 'Edit Annual Budget' : 'Configure Annual Budget'}</div>
-                    <div className="abc-modal-sub">Set the baseline allocation for {fy}.</div>
+                    <div className="abc-modal-title">{operation === 'configure' ? (summary?.configured ? 'Edit Annual Budget' : 'Configure Annual Budget') : operation === 'addition' ? 'Add Funds' : 'Deduct Funds'}</div>
+                    <div className="abc-modal-sub">{operation === 'configure' ? `Set the baseline allocation for ${fy}.` : `Record a ${operation === 'addition' ? 'fund addition' : 'fund deduction'} for ${fy}.`}</div>
                   </div>
                   <button type="button" className="abc-close" onClick={closeModal} aria-label="Close"><X size={15} /></button>
                 </div>
 
                 <div className="abc-modal-body">
                   <div className="abc-amount-block">
-                    <label htmlFor="abc-amount">Initial annual budget</label>
+                    <label htmlFor="abc-amount">{operation === 'configure' ? 'Initial annual budget' : 'Amount'}</label>
                     <div className="abc-amount-field">
                       <span className="abc-amount-symbol">₹</span>
                       <input
@@ -416,7 +449,7 @@ export default function BudgetControlCenter({ notify, onChanged }) {
                     </div>
                     <ArrowRight size={16} className="abc-preview-arrow" />
                     <div className="abc-preview-cell">
-                      <div className="abc-preview-label">After this change</div>
+                      <div className="abc-preview-label">Available after this change</div>
                       <div className="abc-preview-value" style={{ color: preview.to < 0 ? 'var(--abc-coral)' : '#c9a227' }}>{money(preview.to)}</div>
                     </div>
                   </div>
@@ -468,7 +501,7 @@ export default function BudgetControlCenter({ notify, onChanged }) {
                   <button type="button" className="abc-btn abc-btn-ghost" onClick={closeModal} disabled={busy}>Cancel</button>
                   <button type="button" className="abc-btn abc-btn-gold abc-submit" data-busy={busy} onClick={submit}>
                     {busy ? <span className="abc-spinner" aria-hidden="true" /> : null}
-                    {busy ? 'Verifying…' : 'Save budget'}
+                    {busy ? 'Verifying…' : operation === 'configure' ? 'Save budget' : operation === 'addition' ? 'Add funds' : 'Deduct funds'}
                   </button>
                 </div>
               </>

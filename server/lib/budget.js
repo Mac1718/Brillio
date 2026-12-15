@@ -1,4 +1,5 @@
 import { one, query } from '../db.js'
+import { dynamicFinancialYears, totalFinancialYearSpend } from './fySpend.js'
 
 export function financialYearLabel(input) {
   if (input == null || input === '') return null
@@ -34,12 +35,7 @@ export async function totalAllocations(financialYear) {
   const match = String(financialYear || '').match(/FY\s*(\d{4})/)
   const startYear = match ? Number(match[1]) : null
   if (startYear == null) return 0
-  const row = await one(
-    'SELECT COALESCE(SUM(total_budget_fy), 0) AS total FROM assessments WHERE assessment_year = ?',
-    [startYear],
-  )
-  const value = row?.total
-  return Math.round((value == null || Number.isNaN(Number(value)) ? 0 : Number(value)) * 100) / 100
+  return totalFinancialYearSpend(startYear)
 }
 
 export async function computeSummary(financialYear) {
@@ -56,6 +52,8 @@ export async function computeSummary(financialYear) {
     initialAmount: Math.round(initial * 100) / 100,
     additions: Math.round(additions * 100) / 100,
     deductions: Math.round(deductions * 100) / 100,
+    totalExpenditure: allocations,
+    // Kept as an API alias for existing Budget Control Center clients.
     totalAllocations: allocations,
     availableBudget: available,
     utilizationPercent: utilization,
@@ -75,6 +73,7 @@ export async function listFinancialYears() {
   })
   const cfgRows = await query('SELECT financial_year FROM annual_budgets')
   cfgRows.forEach((row) => set.add(row.financial_year))
+  ;(await dynamicFinancialYears()).forEach((year) => set.add(assessmentFinancialYear(year)))
   const now = new Date().getFullYear()
   for (let y = now - 1; y <= now + 2; y += 1) set.add(assessmentFinancialYear(y))
   return [...set].sort()

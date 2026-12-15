@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Pencil, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Filter, Pencil, Search, X } from 'lucide-react'
 import { Badge } from './ui'
 import { api, toQueryString } from '../lib/api'
 import { formatBudgetValue } from '../lib/format'
@@ -82,17 +82,21 @@ export default function SourceRecordsTable({
   onToggleSelected,
   onToggleAllPage,
   onSearchTerm,
+  onFiltersChange,
   onColumnsChange,
   reloadKey = 0,
   canEdit = false,
   creating = false,
   onCreated,
+  onChanged,
   onCancelCreate,
 }) {
   const currency = settings?.currency || 'INR'
-  const [state, setState] = useState({ columns: [], items: [], total: 0 })
+  const [state, setState] = useState({ columns: [], items: [], total: 0, facets: {} })
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
+  const [columnFilters, setColumnFilters] = useState({})
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [sort, setSort] = useState({ key: '', dir: 'asc' })
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
@@ -151,6 +155,9 @@ export default function SourceRecordsTable({
     ]
   }, [state.columns])
 
+  const serializedFilters = useMemo(() => JSON.stringify(columnFilters), [columnFilters])
+  const hasColumnFilters = Object.keys(columnFilters).some((key) => String(columnFilters[key]?.value || '').trim() || String(columnFilters[key]?.valueTo || '').trim())
+
   useEffect(() => {
     const table = tableRef.current
     const scrollContainer = tableScrollRef.current
@@ -180,6 +187,11 @@ export default function SourceRecordsTable({
   }, [term, pageSize, sort, onSearchTerm])
 
   useEffect(() => {
+    setPage(1)
+    onFiltersChange?.(columnFilters)
+  }, [serializedFilters, onFiltersChange])
+
+  useEffect(() => {
     if (!creating) return
     setPage(1)
     setDraft({})
@@ -192,6 +204,7 @@ export default function SourceRecordsTable({
     try {
       const query = toQueryString({
         projectId: term,
+        columnFilters: hasColumnFilters ? serializedFilters : undefined,
         page,
         pageSize,
         sort: sort.key || undefined,
@@ -199,7 +212,7 @@ export default function SourceRecordsTable({
       })
       const data = await api.get(`/assessments/source${query}`)
       const columns = data.columns || []
-      setState({ columns, items: data.items || [], total: data.total || 0 })
+      setState({ columns, items: data.items || [], total: data.total || 0, facets: data.facets || {} })
       const uploadedSourceKeys = new Set(
         BUDGET_SHEET_COLUMNS.map((column) => resolveBudgetSourceColumn(columns, column)?.key).filter(Boolean),
       )
@@ -230,7 +243,7 @@ export default function SourceRecordsTable({
     } finally {
       setLoading(false)
     }
-  }, [term, page, pageSize, sort, onColumnsChange])
+  }, [term, page, pageSize, sort, serializedFilters, hasColumnFilters, onColumnsChange])
 
   useEffect(() => {
     load()
@@ -251,6 +264,7 @@ export default function SourceRecordsTable({
       }
       setError('')
       await load()
+      onChanged?.()
     } catch (err) {
       setError(err.message)
     }
@@ -296,6 +310,53 @@ export default function SourceRecordsTable({
   const startIndex = (currentPage - 1) * pageSize
   const pageIds = state.items.map((item) => item.id)
   const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id))
+  const activeFilterCount = Object.values(columnFilters).filter((filter) => String(filter?.value || '').trim() || String(filter?.valueTo || '').trim()).length
+  const filterColumns = [...new Map(displayColumns.filter((column) => column.source?.key).map((column) => [column.source.key, column])).values()]
+  const updateFilter = (key, next) => setColumnFilters((current) => {
+    const value = { ...(current[key] || {}), ...next }
+    if (!String(value.value || '').trim() && !String(value.valueTo || '').trim()) {
+      const rest = { ...current }
+      delete rest[key]
+      return rest
+    }
+    return { ...current, [key]: value }
+  })
+
+  const filterControl = (column) => {
+    const key = column.source?.key
+    if (!key) return null
+    const value = columnFilters[key] || { operator: 'contains', value: '', valueTo: '' }
+    const label = column.label
+    const dateType = column.type === 'date' || /\bdate\b/i.test(label)
+    const numeric = numericTypes.has(column.type)
+    const faceted = /^(department|cost type|vendor name|vendor|supplier)$/i.test(label)
+    const options = state.facets[key] || []
+    return (
+      <label className="budget-column-filter" key={key}>
+        <span title={label}>{label}</span>
+        {dateType ? (
+          <span className="budget-range-filter">
+            <input className="input" type="date" aria-label={`${label} from`} value={value.value || ''} onChange={(event) => updateFilter(key, { operator: 'dateBetween', value: event.target.value })} />
+            <input className="input" type="date" aria-label={`${label} to`} value={value.valueTo || ''} onChange={(event) => updateFilter(key, { operator: 'dateBetween', valueTo: event.target.value })} />
+          </span>
+        ) : numeric ? (
+          <span className="budget-number-filter">
+            <select className="select" aria-label={`${label} comparison`} value={value.operator || 'eq'} onChange={(event) => updateFilter(key, { operator: event.target.value })}>
+              <option value="eq">Equals</option><option value="gt">Greater than</option><option value="lt">Less than</option><option value="between">Range</option>
+            </select>
+            <input className="input" type="number" step="any" aria-label={`${label} value`} placeholder={value.operator === 'between' ? 'Min' : 'Value'} value={value.value || ''} onChange={(event) => updateFilter(key, { value: event.target.value })} />
+            {value.operator === 'between' ? <input className="input" type="number" step="any" aria-label={`${label} maximum`} placeholder="Max" value={value.valueTo || ''} onChange={(event) => updateFilter(key, { valueTo: event.target.value })} /> : null}
+          </span>
+        ) : faceted ? (
+          <select className="select" aria-label={`Filter ${label}`} value={value.value || ''} onChange={(event) => updateFilter(key, { operator: 'select', value: event.target.value })}>
+            <option value="">All values</option>{options.map((option) => <option key={option} value={option}>{option}</option>)}
+          </select>
+        ) : (
+          <input className="input" type="search" aria-label={`Search ${label}`} placeholder={`Search ${label}`} value={value.value || ''} onChange={(event) => updateFilter(key, { operator: 'contains', value: event.target.value })} />
+        )}
+      </label>
+    )
+  }
 
   return (
     <div className="card overflow-hidden">
@@ -309,27 +370,33 @@ export default function SourceRecordsTable({
             Budget columns for {fileName ? `“${fileName}”` : 'the imported sheet'} in the standard order. Missing values display as “-”.
           </p>
         </div>
-        <div className="relative min-w-[220px] flex-1 sm:max-w-[320px]">
-          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
-          <input
-            className="input source-search-input"
-            placeholder="Search by Project ID…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label="Search by Project ID"
-          />
-          {search ? (
-            <button
-              type="button"
-              className="icon-btn absolute right-1.5 top-1/2 -translate-y-1/2"
-              onClick={() => setSearch('')}
-              aria-label="Clear search"
-            >
-              <X size={12} />
-            </button>
-          ) : null}
+        <div className="budget-filter-toolbar flex min-w-[220px] flex-1 flex-wrap items-center justify-end gap-2 sm:max-w-[520px]">
+          <div className="relative min-w-[200px] flex-1">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }} />
+            <input
+              className="input source-search-input"
+              placeholder="Search by Project ID…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search by Project ID"
+            />
+            {search ? <button type="button" className="icon-btn absolute right-1.5 top-1/2 -translate-y-1/2" onClick={() => setSearch('')} aria-label="Clear search"><X size={12} /></button> : null}
+          </div>
+          <button type="button" className={`btn btn-sm budget-filter-toggle ${filtersOpen || activeFilterCount ? 'btn-primary' : ''}`} onClick={() => setFiltersOpen((open) => !open)} aria-expanded={filtersOpen}>
+            <Filter size={13} /> Column filters{activeFilterCount ? ` · ${activeFilterCount}` : ''}
+          </button>
         </div>
       </div>
+
+      {filtersOpen ? (
+        <div className="budget-column-filter-panel" aria-label="Budget column filters">
+          <div className="budget-column-filter-head">
+            <span>Filter by column</span>
+            {activeFilterCount ? <button type="button" className="btn btn-sm" onClick={() => setColumnFilters({})}>Clear all</button> : null}
+          </div>
+          <div className="budget-column-filter-grid">{filterColumns.map(filterControl)}</div>
+        </div>
+      ) : null}
 
       {error ? <div className="p-4 text-[12.5px]" style={{ color: 'var(--red)' }}>{error}</div> : null}
 

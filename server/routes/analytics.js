@@ -3,6 +3,7 @@ import { query } from '../db.js'
 import { authenticate } from '../auth.js'
 import { QUARTERS, classificationFromPoDate } from '../lib/validate.js'
 import { periodsForRecords } from '../lib/periodStore.js'
+import { dynamicFinancialYears, financialYearSpendByRecord } from '../lib/fySpend.js'
 import { parsePeriodHeader } from '../../src/lib/periods.js'
 
 const router = express.Router()
@@ -30,7 +31,7 @@ const rate = (completed, total) => (total ? Math.round((completed / total) * 100
 const num = (value) => (value == null || value === '' || Number.isNaN(Number(value)) ? 0 : Number(value))
 const round = (value) => Math.round(value * 100) / 100
 
-function financialGroups(rows, keyFn, costRows = rows) {
+function financialGroups(rows, keyFn, costRows = rows, spendRows = rows) {
   const map = new Map()
   const ensure = (row) => {
     const key = String(keyFn(row) || '').trim() || 'Unspecified'
@@ -40,9 +41,12 @@ function financialGroups(rows, keyFn, costRows = rows) {
   rows.forEach((row) => {
     const entry = ensure(row)
     entry.budget += num(row.budget)
-    entry.spend += num(row.spend)
     entry.savings += num(row.savings)
     entry.excess += num(row.excess)
+  })
+  spendRows.forEach((row) => {
+    const entry = ensure(row)
+    entry.spend += num(row.spend)
   })
   costRows.forEach((row) => {
     const entry = ensure(row)
@@ -87,7 +91,7 @@ router.get('/', async (req, res, next) => {
               a.vendor_id AS vendor_id, a.vendor_name AS vendor_name,
               v.city AS city, v.state AS state, a.price AS price, a.quantity AS quantity,
               a.department AS department, a.source AS source,
-              a.total_budget_fy AS budget, a.spend_fy AS spend, a.savings AS savings, a.excess AS excess,
+              a.total_budget_fy AS budget, a.savings AS savings, a.excess AS excess,
               a.project_id AS project_id, a.project_name AS project_name, a.category AS category,
               a.cost_type AS cost_type
        FROM assessments a LEFT JOIN vendors v ON v.id = a.vendor_id`,
@@ -135,12 +139,18 @@ router.get('/', async (req, res, next) => {
       return true
     }
 
-    const filtered = rows.filter((row) => matches(row))
     const availableYears = [...new Set([
       ...rows.map((row) => row.year).filter((value) => value != null).map(Number),
       ...periodYears,
+      ...await dynamicFinancialYears(),
     ])].sort((a, b) => b - a)
     const periodYear = year ?? availableYears[0] ?? null
+    const annualSpend = periodYear == null ? {} : await financialYearSpendByRecord(periodYear)
+    rows.forEach((row) => {
+      row.spend = annualSpend[row.id] ?? null
+    })
+    const filtered = rows.filter((row) => matches(row))
+    const financialScope = rows.filter((row) => matches(row, { skipYear: true, skipQuarter: true }))
     const financialRows = rows
       .filter((row) => matches(row, { skipYear: true, skipQuarter: true }))
       .map((row) => {
@@ -225,7 +235,7 @@ router.get('/', async (req, res, next) => {
 
     const hasFinancialData = filtered.some((row) =>
       [row.budget, row.spend, row.savings, row.excess].some((value) => value != null && value !== ''),
-    ) || financialRows.some((row) => QUARTERS.some((label) =>
+    ) || financialScope.some((row) => row.spend != null) || financialRows.some((row) => QUARTERS.some((label) =>
       [row[label.toLowerCase()], row[`${label.toLowerCase()}Forecast`]].some((value) => value != null),
     ))
     const quarterTotals = QUARTERS.map((label) => {
@@ -242,15 +252,15 @@ router.get('/', async (req, res, next) => {
         costTotal: round(quarterTotals.reduce((total, row) => total + row.cost, 0)),
         forecastTotal: round(quarterTotals.reduce((total, row) => total + row.forecast, 0)),
         budget: round(filtered.reduce((total, row) => total + num(row.budget), 0)),
-        spend: round(filtered.reduce((total, row) => total + num(row.spend), 0)),
+        spend: round(financialScope.reduce((total, row) => total + num(row.spend), 0)),
         savings: round(filtered.reduce((total, row) => total + num(row.savings), 0)),
         excess: round(filtered.reduce((total, row) => total + num(row.excess), 0)),
       },
       quarters: quarterTotals,
-      byDepartment: financialGroups(filtered, (row) => row.department, financialRows).slice(0, 12),
-      byVendor: financialGroups(filtered, (row) => row.vendor_name || 'Unassigned vendor', financialRows).slice(0, 12),
-      byProject: financialGroups(filtered, (row) => row.project_name || row.project_id || 'No project', financialRows).slice(0, 12),
-      byCategory: financialGroups(filtered, (row) => row.category || 'Uncategorised', financialRows).slice(0, 12),
+      byDepartment: financialGroups(filtered, (row) => row.department, financialRows, financialScope).slice(0, 12),
+      byVendor: financialGroups(filtered, (row) => row.vendor_name || 'Unassigned vendor', financialRows, financialScope).slice(0, 12),
+      byProject: financialGroups(filtered, (row) => row.project_name || row.project_id || 'No project', financialRows, financialScope).slice(0, 12),
+      byCategory: financialGroups(filtered, (row) => row.category || 'Uncategorised', financialRows, financialScope).slice(0, 12),
     }
 
     const yearRows = rows.filter((row) => matches(row) && row.year != null).map((row) => Number(row.year))

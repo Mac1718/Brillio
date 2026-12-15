@@ -50,6 +50,7 @@ export default function ExcelCenter({ notify, settings, onChanged, navigate }) {
     try {
       const form = new FormData()
       form.append('file', chosen)
+      form.append('module', 'assessments')
       const data = await api.upload('/excel/preview', form)
       setPreview(data)
     } catch (err) {
@@ -68,6 +69,7 @@ export default function ExcelCenter({ notify, settings, onChanged, navigate }) {
     try {
       const form = new FormData()
       form.append('file', file)
+      form.append('module', 'assessments')
       const data = await api.upload('/excel/commit', form)
       setResult(data)
       setPreview(null)
@@ -85,7 +87,7 @@ export default function ExcelCenter({ notify, settings, onChanged, navigate }) {
   return (
     <div className="fade-in">
       <PageHeader
-        title="Excel Center"
+        title="Budget Excel Center"
         description="The single place for Excel files: import a register, preview and validate every row, and reimport an edited workbook. Imported records are managed in Assessment Records."
         actions={navigate ? <button type="button" className="btn" onClick={() => navigate('assessments')}>Open Assessment Records</button> : null}
       />

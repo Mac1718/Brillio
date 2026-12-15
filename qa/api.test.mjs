@@ -250,7 +250,7 @@ describe('users and roles', () => {
     const result = await api('/api/users', { cookie: cookies.admin })
     assert.equal(result.status, 200)
     assert.ok(Array.isArray(result.data.items))
-    assert.deepEqual(result.data.roles, ['admin', 'manager', 'user'])
+    assert.deepEqual(result.data.roles, ['admin', 'manager', 'user', 'engineer'])
     assert.equal(result.data.items.some((entry) => entry.password_hash), false)
     assert.equal(result.data.items.some((entry) => entry.passwordHash), false)
   })

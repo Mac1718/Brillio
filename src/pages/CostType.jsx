@@ -29,8 +29,8 @@ const typeTone = (type) => (type === 'CAPEX' ? 'blue' : type === 'OPEX' ? 'viole
  * CAPEX / OPEX Management.
  *
  * Read-only views over the assessment records imported at Assessment Records.
- * Every figure below is a direct sum of an Excel column on those rows:
- * Total Budget FY, Spend FY, Savings, Excess, year-wise quarter periods,
+ * Every figure below is a direct sum of the selected FY expenditure column
+ * and stored budget, savings, excess and year-wise quarter values,
  * Department and Project. A card or chart whose column has no values in the selected year is
  * not rendered at all, and a blank cell is never treated as a zero amount.
  */
@@ -104,7 +104,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
     if (!totals) return []
     const list = [
       { key: 'budget', label: `${label} budget`, value: totals.budget, tone: 'brand', icon: Wallet, basis: 'Total Budget FY' },
-      { key: 'spend', label: `${label} spend`, value: totals.spend, tone: 'blue', icon: TrendingUp, basis: 'Spend FY' },
+      { key: 'spend', label: `${label} spend`, value: totals.spend, tone: 'blue', icon: TrendingUp, basis: `FY ${String(year || '').slice(-2)} column` },
       { key: 'savings', label: `${label} savings`, value: totals.savings, tone: 'green', icon: PiggyBank, basis: 'Savings' },
       { key: 'excess', label: `${label} excess`, value: totals.excess, tone: 'amber', icon: Scale, basis: 'Excess' },
     ]
@@ -250,7 +250,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
 
               {hasDepartment ? (
                 <Card>
-                  <CardHeader title={`Department-wise ${label} expenditure`} subtitle={`Spend FY by Department · ${periodLabel}`} />
+                  <CardHeader title={`Department-wise ${label} expenditure`} subtitle={`FY ${String(year || '').slice(-2)} by Department · ${periodLabel}`} />
                   <div className="h-[260px] p-3">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={byDepartment} layout="vertical" margin={{ left: 8, right: 16 }}>
@@ -258,7 +258,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
                         <XAxis type="number" tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} tickFormatter={(value) => formatCurrency(value, currency, true)} />
                         <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
                         <Tooltip {...chartTooltip} formatter={(value) => formatCurrency(value, currency)} />
-                        <Bar dataKey="spend" name="Spend FY" radius={[0, 4, 4, 0]}>
+                        <Bar dataKey="spend" name={`FY ${String(year || '').slice(-2)}`} radius={[0, 4, 4, 0]}>
                           {byDepartment.map((row, index) => <Cell key={row.name} fill={`var(--chart-${(index % 6) + 1})`} />)}
                         </Bar>
                       </BarChart>
@@ -269,7 +269,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
 
               {hasProject ? (
                 <Card className={hasQuarterly && hasDepartment ? 'xl:col-span-2' : ''}>
-                  <CardHeader title={`Project-wise ${label} expenditure`} subtitle={`Spend FY by Project Name / Project ID · ${periodLabel}`} />
+                  <CardHeader title={`Project-wise ${label} expenditure`} subtitle={`FY ${String(year || '').slice(-2)} by Project Name / Project ID · ${periodLabel}`} />
                   <div className="h-[260px] p-3">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={byProject} layout="vertical" margin={{ left: 8, right: 16 }}>
@@ -277,7 +277,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
                         <XAxis type="number" tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} tickFormatter={(value) => formatCurrency(value, currency, true)} />
                         <YAxis type="category" dataKey="name" width={160} tick={{ fontSize: 10.5, fill: 'var(--text-3)' }} axisLine={false} tickLine={false} />
                         <Tooltip {...chartTooltip} formatter={(value) => formatCurrency(value, currency)} />
-                        <Bar dataKey="spend" name="Spend FY" fill={isCapex ? 'var(--chart-3)' : 'var(--chart-5)'} radius={[0, 4, 4, 0]} />
+                        <Bar dataKey="spend" name={`FY ${String(year || '').slice(-2)}`} fill={isCapex ? 'var(--chart-3)' : 'var(--chart-5)'} radius={[0, 4, 4, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -310,7 +310,6 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
                       <th key={column.key} className="whitespace-nowrap text-right" title={column.longLabel}>{column.label}</th>
                     ))}
                     <th className="text-right">Total Budget FY</th>
-                    <th className="text-right">Spend FY</th>
                     <th className="text-right">Savings</th>
                     <th className="text-right">Excess</th>
                     <th>PO</th>
@@ -354,7 +353,7 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
                           </td>
                         )
                       })}
-                      {['totalBudgetFy', 'spendFy', 'savings', 'excess'].map((key) => (
+                      {['totalBudgetFy', 'savings', 'excess'].map((key) => (
                         <td key={key} className="mono whitespace-nowrap text-right text-[11.5px]">{formatCurrency(record[key], currency)}</td>
                       ))}
                       <td>{textCell(record.po)}</td>

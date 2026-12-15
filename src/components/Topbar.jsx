@@ -24,7 +24,7 @@ export default function Topbar({ title, dataset, theme, onToggleTheme, onMenu, o
 
       {user ? (
         <div className="hidden items-center gap-2 sm:flex">
-          <span className="badge">{user.role === 'admin' ? 'Admin' : user.role === 'manager' ? 'Manager' : 'User'}</span>
+          <span className="badge">{user.role === 'admin' ? 'Admin' : user.role === 'manager' ? 'Manager' : user.role === 'engineer' ? 'Engineer' : 'User'}</span>
         </div>
       ) : null}
 
@@ -34,7 +34,7 @@ export default function Topbar({ title, dataset, theme, onToggleTheme, onMenu, o
       {onUpload ? (
         <button type="button" className="btn btn-primary" onClick={onUpload}>
           <UploadCloud size={15} />
-          <span className="hidden sm:inline">Upload Excel</span>
+          <span className="hidden sm:inline">Upload Budget Excel</span>
         </button>
       ) : null}
     </header>

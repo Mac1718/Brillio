@@ -20,6 +20,7 @@ import { parseLocationText } from '../lib/locations.js'
 import { normalizePlace } from '../lib/geocode.js'
 import { assessmentFinancialYear, financialYearLabel, financialYearStartYear } from '../lib/budget.js'
 import { allPeriodColumns, periodsForRecord, periodsForRecords, replacePeriods } from '../lib/periodStore.js'
+import { financialYearLabelStart, financialYearSpendValue } from '../lib/fySpend.js'
 import { ASSET_FIELDS, fieldLabel, normalizeHeader, STANDARD_ASSESSMENT_KEYS } from '../../src/lib/fields.js'
 import { BUDGET_SHEET_COLUMNS, mapsToBudgetField, resolveBudgetSourceColumn } from '../../src/lib/budgetSheetColumns.js'
 import { looksLikeHardwareWorkbook } from '../lib/hardwareExcel.js'
@@ -622,10 +623,15 @@ router.post('/import/commit', requireWrite, upload.single('file'), validateImpor
     const preservedColumns = []
     for (const entry of analysis.extraColumns || []) {
       const key = normalizeHeader(entry.label)
-      if (!key || columnByLabel.has(key)) continue
+      if (!key) continue
+      if (columnByLabel.has(key)) {
+        const column = columnByLabel.get(key)
+        preservedColumns.push({ index: entry.index, key: column.key, label: column.label })
+        continue
+      }
       if (!analysis.rows.some((row) => String(row.raw?.[entry.index] ?? '').trim() !== '')) continue
       try {
-        const column = await createCustomColumn({ module: 'assessments', label: entry.label, type: 'text' }, req.user)
+        const column = await createCustomColumn({ module: 'assessments', label: entry.label, type: financialYearLabelStart(entry.label) ? 'currency' : 'text' }, req.user)
         columnByLabel.set(key, column)
         preservedColumns.push({ index: entry.index, key: column.key, label: column.label })
       } catch {
@@ -670,25 +676,23 @@ router.post('/import/commit', requireWrite, upload.single('file'), validateImpor
         // Year-wise quarterly and FY forecast values are stored per year and
         // never collapsed into four overwriting fields.
         await replacePeriods(scoped, recordId, record.periods, now)
+        const values = {}
+        for (const column of preservedColumns) {
+          const value = row.raw?.[column.index]
+          if (value == null || String(value).trim() === '') continue
+          values[column.key] = value
+        }
         await recordAllocation(scoped, {
           financialYear: assessmentFinancialYear(Number(record.assessmentYear)),
           previous: 0,
-          next: record.totalBudgetFy,
-          reason: 'Total Budget FY imported from Excel',
+          next: financialYearSpendValue(values, preservedColumns, record.assessmentYear),
+          reason: 'Dynamic financial-year expenditure imported from Excel',
           source: 'Excel Upload',
           project: record.projectId,
           user: req.user,
           now,
         })
-        if (preservedColumns.length) {
-          const values = {}
-          for (const column of preservedColumns) {
-            const value = row.raw?.[column.index]
-            if (value == null || String(value).trim() === '') continue
-            values[column.key] = value
-          }
-          if (Object.keys(values).length) await saveCustomValues(scoped, recordId, values, req.user)
-        }
+        if (Object.keys(values).length) await saveCustomValues(scoped, recordId, values, req.user)
         imported += 1
       }
 
@@ -706,8 +710,8 @@ router.post('/import/commit', requireWrite, upload.single('file'), validateImpor
       await scoped.query(
         `INSERT INTO imports (id, file_name, file_size, stored_path, sheet_name,
            row_count, imported_count, duplicate_count, invalid_count, warnings, imported_by, created_at,
-           vendors_matched, vendors_created, headers)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           vendors_matched, vendors_created, headers, module)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assessments')`,
         [
           importId,
           req.file.originalname,
@@ -866,6 +870,56 @@ const sortableNumber = (value) => {
   if (!text) return null
   const number = Number(text.replace(/[^0-9.-]/g, ''))
   return Number.isFinite(number) ? number : null
+}
+
+function readColumnFilters(raw) {
+  if (!raw) return {}
+  try {
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid')
+    const entries = Object.entries(value).filter(([, filter]) => filter && typeof filter === 'object' && !Array.isArray(filter))
+    if (entries.length > 80) throw new HttpError(422, 'Filter at most 80 Budget columns at a time')
+    return Object.fromEntries(entries)
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(422, 'Budget column filters could not be read')
+  }
+}
+
+function matchesColumnFilters(item, filters, allowedKeys) {
+  for (const [key, filter] of Object.entries(filters)) {
+    if (!allowedKeys.has(key)) throw new HttpError(422, 'A selected Budget filter column is no longer available')
+    const operator = String(filter.operator || 'contains')
+    const expected = String(filter.value ?? '').trim()
+    const expectedTo = String(filter.valueTo ?? '').trim()
+    if (!expected && !expectedTo) continue
+    const actual = item.values[key]
+    if (actual == null || String(actual).trim() === '') return false
+    if (['equals', 'eq', 'gt', 'lt', 'between'].includes(operator)) {
+      const actualNumber = sortableNumber(actual)
+      const from = sortableNumber(expected)
+      const to = sortableNumber(expectedTo)
+      if (actualNumber == null || from == null) return false
+      if (operator === 'equals' || operator === 'eq') { if (actualNumber !== from) return false }
+      else if (operator === 'gt') { if (actualNumber <= from) return false }
+      else if (operator === 'lt') { if (actualNumber >= from) return false }
+      else if (operator === 'between' && (actualNumber < from || (to != null && actualNumber > to))) return false
+      continue
+    }
+    if (operator === 'dateFrom' || operator === 'dateTo' || operator === 'dateBetween') {
+      const date = String(actual).slice(0, 10)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+      if ((operator === 'dateFrom' || operator === 'dateBetween') && expected && date < expected) return false
+      if ((operator === 'dateTo' || operator === 'dateBetween') && (expectedTo || (operator === 'dateTo' && expected)) && date > (expectedTo || expected)) return false
+      continue
+    }
+    const text = String(actual).toLocaleLowerCase()
+    const wanted = expected.toLocaleLowerCase()
+    if (operator === 'equals' || operator === 'select') {
+      if (text !== wanted) return false
+    } else if (!text.includes(wanted)) return false
+  }
+  return true
 }
 
 /* ------------------------------------------------------------------ *
@@ -1084,6 +1138,7 @@ router.get('/source', async (req, res, next) => {
     const projectIdFilter = String(req.query.projectId || '').trim().toLowerCase()
     const sortKey = String(req.query.sort || '').trim()
     const dir = String(req.query.dir) === 'desc' ? 'desc' : 'asc'
+    const columnFilters = readColumnFilters(req.query.columnFilters)
     const requestedIds = [...new Set(String(req.query.ids || '').split(',').map((value) => value.trim()).filter(Boolean))]
     if (requestedIds.length > 1000) throw new HttpError(422, 'Export at most 1000 selected records at a time')
 
@@ -1248,7 +1303,7 @@ router.get('/source', async (req, res, next) => {
     const byProjectId = projectIdFilter
       ? selected.filter((item) => String(item.projectId || '').toLowerCase().includes(projectIdFilter))
       : selected
-    const filtered = search
+    const searched = search
       ? byProjectId.filter((item) => {
           const identity = [item.assetId, item.serial, item.name, item.projectId, item.projectName, item.memo]
             .filter(Boolean)
@@ -1258,6 +1313,20 @@ router.get('/source', async (req, res, next) => {
           return Object.values(item.values).some((value) => value != null && String(value).toLowerCase().includes(search))
         })
       : byProjectId
+    const filterableKeys = new Set(columns.map((column) => column.key))
+    const filtered = Object.keys(columnFilters).length
+      ? searched.filter((item) => matchesColumnFilters(item, columnFilters, filterableKeys))
+      : searched
+
+    const facets = Object.fromEntries(columns.map((column) => {
+      const values = [...new Set(items
+        .map((item) => item.values[column.key])
+        .filter((value) => value != null && String(value).trim() !== '')
+        .map((value) => String(value).trim()))]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .slice(0, 500)
+      return [column.key, values]
+    }))
 
     const sorted = [...filtered]
     if (sortKey) {
@@ -1505,6 +1574,7 @@ router.get('/source', async (req, res, next) => {
       total: sorted.length,
       page,
       pageSize,
+      facets,
     })
   } catch (error) {
     next(error)
@@ -1554,11 +1624,13 @@ router.post('/', requireWrite, async (req, res, next) => {
           }),
         )
         await replacePeriods(scoped, id, record.periods, now)
+        const customColumns = req.body?.custom ? await listCustomColumns('assessments') : []
+        const dynamicSpend = financialYearSpendValue(req.body?.custom, customColumns, record.assessmentYear)
         await recordAllocation(scoped, {
           financialYear: assessmentFinancialYear(Number(record.assessmentYear)),
           previous: 0,
-          next: record.totalBudgetFy,
-          reason: 'Total Budget FY entered manually',
+          next: dynamicSpend,
+          reason: 'Dynamic financial-year expenditure entered manually',
           source: 'Manual',
           project: record.projectId,
           user: req.user,
@@ -1677,7 +1749,7 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
 
     const before = { ...shape(existing), periodSignature: periodSignature(currentPeriods) }
     const beforeCustom = await customValuesForRecord(existing.id)
-    const customColumns = req.body?.custom ? await listCustomColumns('assessments') : []
+    const customColumns = await listCustomColumns('assessments')
     await tx(async (scoped) => {
       const now = new Date().toISOString()
       await scoped.query(
@@ -1687,10 +1759,11 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
       if (periodsOverride !== undefined) await replacePeriods(scoped, existing.id, record.periods, now)
       // Allocation ledger: the annual budget's allocated total is derived from
       // assessments, but every change is audited as a financial transaction.
-      const oldAlloc = Number(existing.total_budget_fy || 0)
-      const newAlloc = Number(record.totalBudgetFy || 0)
+      const oldAlloc = financialYearSpendValue(beforeCustom, customColumns, Number(existing.assessment_year))
+      const updatedCustom = req.body?.custom ? { ...beforeCustom, ...req.body.custom } : beforeCustom
       const oldFy = assessmentFinancialYear(Number(existing.assessment_year))
       const newFy = assessmentFinancialYear(Number(record.assessmentYear))
+      const newAlloc = financialYearSpendValue(updatedCustom, customColumns, Number(record.assessmentYear))
       const project = record.projectId || existing.project_id
       if (oldFy !== newFy) {
         // The money leaves one financial year and enters another. Each year's
@@ -1721,8 +1794,8 @@ router.patch('/:id', requireWrite, async (req, res, next) => {
           previous: oldAlloc,
           next: newAlloc,
           reason: newAlloc > oldAlloc
-            ? 'Total Budget FY increased: only the difference was deducted'
-            : 'Total Budget FY reduced: only the difference was restored',
+            ? 'Dynamic FY expenditure increased: only the difference was deducted'
+            : 'Dynamic FY expenditure reduced: only the difference was restored',
           source: 'Record edit',
           project,
           user: req.user,
@@ -1932,6 +2005,11 @@ router.post('/bulk-delete', requireWrite, async (req, res, next) => {
     if (!ids.length) throw new HttpError(422, 'Select at least one assessment')
     if (ids.length > 200) throw new HttpError(422, 'Delete at most 200 assessments at a time')
 
+    const [customValues, customColumns] = await Promise.all([
+      customValuesForRecords(ids),
+      listCustomColumns('assessments'),
+    ])
+
     const result = await tx(async (scoped) => {
       const placeholders = ids.map(() => '?').join(', ')
       const rows = await scoped.query(`SELECT * FROM assessments WHERE id IN (${placeholders})`, ids)
@@ -1940,7 +2018,7 @@ router.post('/bulk-delete', requireWrite, async (req, res, next) => {
         recycleIds.push(await recordDeletion(scoped, 'assessments', row, req.user))
         await recordAllocation(scoped, {
           financialYear: assessmentFinancialYear(Number(row.assessment_year)),
-          previous: row.total_budget_fy,
+          previous: financialYearSpendValue(customValues[row.id], customColumns, Number(row.assessment_year)),
           next: 0,
           reason: 'Allocation restored when the record was deleted',
           source: 'Deletion',
@@ -1971,11 +2049,15 @@ router.delete('/:id', requireWrite, async (req, res, next) => {
   try {
     const existing = await one('SELECT * FROM assessments WHERE id = ?', [req.params.id])
     if (!existing) return res.status(404).json({ error: 'Assessment not found' })
+    const [customValues, customColumns] = await Promise.all([
+      customValuesForRecord(existing.id),
+      listCustomColumns('assessments'),
+    ])
     const recycleId = await tx(async (scoped) => {
       const id = await recordDeletion(scoped, 'assessments', existing, req.user)
       await recordAllocation(scoped, {
         financialYear: assessmentFinancialYear(Number(existing.assessment_year)),
-        previous: existing.total_budget_fy,
+        previous: financialYearSpendValue(customValues, customColumns, Number(existing.assessment_year)),
         next: 0,
         reason: 'Allocation restored when the record was deleted',
         source: 'Deletion',

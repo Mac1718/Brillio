@@ -202,7 +202,7 @@ async function relinkVendor(scoped, vendorId, context) {
   }
 }
 
-async function restoreOne(id) {
+async function restoreOne(id, user = null) {
   const restored = await tx(async (scoped) => {
     const found = await scoped.query('SELECT * FROM recycle_bin WHERE id = ?', [id])
     const item = found[0]
@@ -231,21 +231,14 @@ async function restoreOne(id) {
     }
 
     if (item.module === 'assessments') {
-      try {
-        const fyMatch = String(payload.assessment_year || '').match(/(\d{4})/)
-        const fyYear = fyMatch ? Number(fyMatch[1]) : null
-        if (fyYear && payload.total_budget_fy) {
-          const fy = `FY ${fyYear}-${String(fyYear + 1).slice(-2)}`
-          const amt = Number(payload.total_budget_fy)
-          if (Number.isFinite(amt) && amt !== 0) {
-            await scoped.query(
-              `INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, NULL, ?, ?, 'Restore', ?, ?, ?, ?, ?)`,
-              [crypto.randomUUID(), fy, amt, amt, 'Allocation restored from recycle bin', null, null, null, payload.project_id, new Date().toISOString()],
-            )
-          }
-        }
-      } catch {
-        // Allocation audit is best-effort on restore.
+      const fyMatch = String(payload.assessment_year || '').match(/(\d{4})/)
+      const fyYear = fyMatch ? Number(fyMatch[1]) : null
+      const amt = Number(payload.total_budget_fy || 0)
+      if (fyYear && Number.isFinite(amt) && amt !== 0) {
+        await scoped.query(
+          `INSERT INTO budget_transactions (id, financial_year, type, amount, previous_value, new_value, difference, reason, source, user_id, user_name, user_role, related_project, created_at) VALUES (?, ?, 'allocation', ?, NULL, ?, ?, ?, 'Restore', ?, ?, ?, ?, ?)`,
+          [crypto.randomUUID(), `FY ${fyYear}-${String(fyYear + 1).slice(-2)}`, amt, amt, amt, 'Allocation restored from recycle bin', user?.id || null, user?.name || null, user?.role || null, payload.project_id, new Date().toISOString()],
+        )
       }
     }
 
@@ -265,13 +258,13 @@ async function restoreOne(id) {
   return { id, ...restored }
 }
 
-export async function restoreRecords(ids) {
+export async function restoreRecords(ids, user = null) {
   const unique = [...new Set((Array.isArray(ids) ? ids : []).filter((value) => typeof value === 'string' && value))]
   if (!unique.length) throw new HttpError(422, 'Select the records to restore')
   if (unique.length > 200) throw new HttpError(422, 'Restore at most 200 records at a time')
 
   const results = []
-  for (const id of unique) results.push(await restoreOne(id))
+  for (const id of unique) results.push(await restoreOne(id, user))
   const restored = results.filter((result) => result.ok)
   const failed = results.filter((result) => !result.ok)
   return {
