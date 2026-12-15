@@ -1841,7 +1841,7 @@ describe('budget excel export', () => {
     const expectedHeaders = [
       'Department', 'Cost Type', 'Project ID', 'Project Name', 'Employee ID / GL', 'Category',
       'Memo Header', 'Description', 'BAU', 'Vendor Name', 'Location', 'Remarks',
-      'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
+      'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'Savings', 'Excess',
       "Q1'26 A", "Q2'26 A", "Q3'26 F", "Q4'26 F",
     ]
     const xlsxQuery = new URLSearchParams({ download: 'all', format: 'xlsx', ids: assessmentId })

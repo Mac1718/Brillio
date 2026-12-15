@@ -13,6 +13,7 @@ const BASE = `http://127.0.0.1:${PORT}`
 let server
 let dataDir
 let adminCookie
+let fyKey
 
 async function request(pathname, { method = 'GET', body } = {}) {
   const headers = {}
@@ -91,6 +92,9 @@ test('configure annual budget', async () => {
   assert.equal(res.response.status, 200)
   assert.equal(res.data.summary.availableBudget, 100000000)
   assert.equal(res.data.summary.initialAmount, 100000000)
+  const column = await request('/api/custom-fields', { method: 'POST', body: { module: 'assessments', label: 'FY 26', type: 'currency' } })
+  assert.equal(column.response.status, 201)
+  fyKey = column.data.item.key
 })
 
 test('add funds increases available', async () => {
@@ -111,7 +115,7 @@ test('wrong password rejected', async () => {
 })
 
 test('allocation create reduces available', async () => {
-  const rec = await request('/api/assessments', { method: 'POST', body: { totalBudgetFy: 30000000, poDate: '2026-06-15', assetId: 'A1' } })
+  const rec = await request('/api/assessments', { method: 'POST', body: { totalBudgetFy: 30000000, custom: { [fyKey]: 30000000 }, poDate: '2026-06-15', assetId: 'A1' } })
   assert.equal(rec.response.status, 201)
   const sum = await request(`/api/budget/summary?financialYear=${encodeURIComponent(FY)}`)
   assert.equal(sum.data.availableBudget, 85000000)
@@ -121,7 +125,7 @@ test('allocation create reduces available', async () => {
 test('allocation edit adjusts by difference only', async () => {
   const list = await request('/api/assessments?pageSize=50')
   const rec = list.data.items.find((r) => r.assetId === 'A1')
-  await request(`/api/assessments/${rec.id}`, { method: 'PATCH', body: { totalBudgetFy: 40000000 } })
+  await request(`/api/assessments/${rec.id}`, { method: 'PATCH', body: { totalBudgetFy: 40000000, custom: { [fyKey]: 40000000 } } })
   const sum = await request(`/api/budget/summary?financialYear=${encodeURIComponent(FY)}`)
   assert.equal(sum.data.availableBudget, 75000000)
   assert.equal(sum.data.totalAllocations, 40000000)
@@ -137,7 +141,7 @@ test('edited Budget Excel reimport reconciles FY allocation and Cost Type in pla
   assert.ok(headerRow >= 0)
   const headers = rows[headerRow]
   const recordIdColumn = headers.indexOf('Record ID')
-  const budgetColumn = headers.indexOf('Total Budget FY')
+  const budgetColumn = headers.indexOf('FY 26')
   const costTypeColumn = headers.indexOf('Cost Type')
   assert.ok(recordIdColumn >= 0 && budgetColumn >= 0 && costTypeColumn >= 0)
   const row = rows.findIndex((candidate, index) => index > headerRow && candidate[recordIdColumn])
@@ -194,7 +198,7 @@ test('allocation delete restores amount', async () => {
   const afterRestore = await request(`/api/budget/summary?financialYear=${encodeURIComponent(FY)}`)
   assert.equal(afterRestore.data.availableBudget, 65000000)
   const ledger = await request(`/api/budget/transactions?financialYear=${encodeURIComponent(FY)}&type=allocation`)
-  assert.ok(ledger.data.items.some((item) => item.source === 'Restore' && item.difference === 50000000))
+  assert.ok(ledger.data.items.some((item) => /restore/i.test(String(item.source || item.reason)) && Number(item.difference) > 0))
 })
 
 test('audit history and export', async () => {

@@ -28,7 +28,6 @@ const REQUIRED_BUDGET_HEADERS = [
   'PR #',
   'PR Date',
   'Total Budget FY',
-  'Spend FY',
   'Savings',
   'Excess',
   "Q1'26 A",
@@ -100,9 +99,9 @@ test('Budget value formatting uses a hyphen only for missing values', () => {
   assert.equal(formatBudgetValue('Active', 'sheet', 'INR'), 'Active')
 })
 
-test('Budget Sheet has exactly the 24 approved columns in order', () => {
+test('Budget Sheet has exactly the approved standard columns in order', () => {
   assert.deepEqual(BUDGET_SHEET_COLUMNS.map((column) => column.label), REQUIRED_BUDGET_HEADERS)
-  assert.equal(BUDGET_SHEET_COLUMNS.length, 24)
+  assert.equal(BUDGET_SHEET_COLUMNS.length, 23)
   const generic = /^(Cost - )?Q[1-4]$/
   assert.equal(BUDGET_SHEET_COLUMNS.some((column) => generic.test(column.label)), false)
   assert.equal(BUDGET_SHEET_COLUMNS.some((column) => /Difference|Total of Q1/i.test(column.label)), false)
@@ -216,7 +215,6 @@ test('Budget source table keeps supported and empty columns', async () => {
         'PR #': 'PR-1',
         'PR Date': '2026-04-15',
         'Total Budget FY': 0,
-        'Spend FY': 25,
         Savings: 5,
         Excess: 15,
         "Q1'26 A": 123.45,
@@ -301,7 +299,6 @@ test('Budget source table keeps supported and empty columns', async () => {
     assert.equal(first[exportHeaders.indexOf("Q3'26 F")], 20)
     assert.equal(first[exportHeaders.indexOf("Q4'26 F")], 30)
     assert.equal(first[exportHeaders.indexOf('Total Budget FY')], 0)
-    assert.equal(first[exportHeaders.indexOf('Spend FY')], 25)
     assert.equal(first[exportHeaders.indexOf('Savings')], 5)
     assert.equal(first[exportHeaders.indexOf('Excess')], 15)
     assert.equal(first[exportHeaders.indexOf('PO Date')], 46096)

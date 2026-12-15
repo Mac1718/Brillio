@@ -3,7 +3,7 @@
   "private": true,
   "version": "2.0.0",
   "type": "module",
-  "description": "brillo \u2014 IT assessment management application (React + Express + SQL/Postgres)",
+  "description": "brillo — IT assessment management application (React + Express + SQL/Postgres)",
   "scripts": {
     "dev": "vite",
     "dev:api": "node --env-file-if-exists=.env server/index.js",
@@ -25,6 +25,7 @@
     "test": "node --test qa/*.test.mjs",
     "test:hardware-module": "node --test qa/hardware-module.test.mjs",
     "test:budget-columns": "node --test qa/budget-columns.test.mjs"
+    ,"test:e2e": "playwright test"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
@@ -52,6 +53,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "tailwindcss": "^4.0.0",

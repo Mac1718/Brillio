@@ -189,10 +189,10 @@ test('quarterly imports stay year-specific through Budget, analytics and exports
   assert.equal(budgetHeaders.includes('Cost - Q1'), false)
   assert.equal(budgetHeaders.includes('Total of Q1-Q4'), false)
   // The approved quarters come first, in their approved order.
-  assert.deepEqual(budgetHeaders.slice(0, 24), [
+  assert.deepEqual(budgetHeaders.slice(0, 23), [
     'Department', 'Cost Type', 'Project ID', 'Project Name', 'Employee ID / GL', 'Category',
     'Memo Header', 'Description', 'BAU', 'Vendor Name', 'Location', 'Remarks',
-    'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
+    'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'Savings', 'Excess',
     "Q1'26 A", "Q2'26 A", "Q3'26 F", "Q4'26 F",
   ])
   for (const label of dynamicLabels) assert.ok(budgetHeaders.includes(label))

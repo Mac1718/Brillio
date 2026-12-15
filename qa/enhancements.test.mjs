@@ -23,6 +23,7 @@ const BASE = `http://127.0.0.1:${PORT}`
 let server
 let dataDir
 let cookie
+let fy25Key
 
 async function call(pathname, { method = 'GET', body } = {}) {
   const headers = {}
@@ -87,6 +88,9 @@ before(async () => {
 
   const login = await call('/api/auth/login', { method: 'POST', body: { email: 'enh-admin@brillo.test', password: 'EnhAdminPass1' } })
   assert.equal(login.status, 200)
+  const column = await call('/api/custom-fields', { method: 'POST', body: { label: 'FY 25', type: 'currency' } })
+  assert.equal(column.status, 201)
+  fy25Key = column.data.item.key
 })
 
 after(async () => {
@@ -110,18 +114,18 @@ describe('quarterly financial summary', () => {
       assetId: 'A-100', name: 'Laptop fleet', department: 'IT', costType: 'CAPEX',
       projectId: 'P-1', projectName: 'Refresh', memo: 'Capital', poDate: '2025-02-10',
       periods: [{ kind: 'quarter', year: 2025, quarter: 'Q1', valueType: 'actual', amount: 100000 }],
-      totalBudgetFy: 500000, spendFy: 400000, savings: 20000, vendorName: 'Acme Ltd',
+      totalBudgetFy: 500000, custom: { [fy25Key]: 400000 }, savings: 20000, vendorName: 'Acme Ltd',
     })
     opex = await create({
       assetId: 'A-200', name: 'Licences', department: 'Finance', costType: 'opex',
       projectId: 'P-2', memo: 'Operating', poDate: '2025-05-05',
       periods: [{ kind: 'quarter', year: 2025, quarter: 'Q2', valueType: 'actual', amount: 200000 }],
-      totalBudgetFy: 300000, spendFy: 250000, vendorName: 'Acme Ltd',
+      totalBudgetFy: 300000, custom: { [fy25Key]: 250000 }, vendorName: 'Acme Ltd',
     })
     unclassified = await create({
       serial: 'SN-300', name: 'Switch', department: 'IT', costType: '',
       projectId: 'P-3', memo: 'Needs classification', poDate: '2025-08-08',
-      totalBudgetFy: 100000, spendFy: 50000,
+      totalBudgetFy: 100000, custom: { [fy25Key]: 50000 },
     })
     assert.equal(capex.status, 201)
     assert.equal(opex.status, 201)

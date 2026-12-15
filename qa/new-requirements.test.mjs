@@ -204,8 +204,11 @@ test('CAPEX and OPEX summaries use saved Spend FY and reflect record edits', asy
     return Object.fromEntries(data.byType.map((item) => [item.name, item.spend]))
   }
   const baseline = await readSpend()
+  const columns = (await request('/api/custom-fields?module=assessments')).data.items
+  const fyColumn = columns.find((column) => /^FY\s*26$/i.test(column.label))
+    || (await request('/api/custom-fields', { method: 'POST', body: { module: 'assessments', label: 'FY 26', type: 'currency' } })).data.item
   const create = async (projectId, costType, spendFy) => request('/api/assessments', {
-    method: 'POST', body: { projectId, projectName: projectId, costType, spendFy, poDate: '2026-08-01', totalBudgetFy: 1000 },
+    method: 'POST', body: { projectId, projectName: projectId, costType, custom: { [fyColumn.key]: spendFy }, poDate: '2026-08-01', totalBudgetFy: 1000 },
   })
   const capex = await create('SPEND-CAPEX', 'CAPEX', 120)
   const opex = await create('SPEND-OPEX', 'OPEX', 80)
@@ -214,7 +217,7 @@ test('CAPEX and OPEX summaries use saved Spend FY and reflect record edits', asy
   let totals = await readSpend()
   assert.equal(totals.CAPEX, baseline.CAPEX + 120)
   assert.equal(totals.OPEX, baseline.OPEX + 80)
-  await request(`/api/assessments/${capex.data.item.id}`, { method: 'PATCH', body: { costType: 'OPEX', spendFy: 150 } })
+  await request(`/api/assessments/${capex.data.item.id}`, { method: 'PATCH', body: { costType: 'OPEX', custom: { [fyColumn.key]: 150 } } })
   totals = await readSpend()
   assert.equal(totals.CAPEX, baseline.CAPEX)
   assert.equal(totals.OPEX, baseline.OPEX + 230)

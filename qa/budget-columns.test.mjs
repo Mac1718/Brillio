@@ -18,7 +18,7 @@ const BASE = `http://127.0.0.1:${PORT}`
 const APPROVED = [
   'Department', 'Cost Type', 'Project ID', 'Project Name', 'Employee ID / GL', 'Category',
   'Memo Header', 'Description', 'BAU', 'Vendor Name', 'Location', 'Remarks',
-  'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'Spend FY', 'Savings', 'Excess',
+  'PO #', 'PO Date', 'PR #', 'PR Date', 'Total Budget FY', 'FY 26', 'Savings', 'Excess',
   "Q1'26 A", "Q2'26 A", "Q3'26 F", "Q4'26 F",
 ]
 
@@ -78,7 +78,7 @@ const FY26_ROWS = [
 ]
 
 const FY27_ROWS = [
-  APPROVED,
+  APPROVED.map((header) => header === 'FY 26' ? 'FY 27' : header),
   ['Finance', 'CAPEX', 'FY27-A', 'Project A next year', 'E-9', 'Laptop', 'Memo FY27', '', 'No', 'Vendor A', 'Pune', '', 'PO-FY27', '2027-05-10', 'PR-FY27', '2027-04-01', 7000000, 1000000, 0, 0, '', '', '', ''],
 ]
 
@@ -152,17 +152,23 @@ const configure = (financialYear, initialAmount) => request('/api/budget/configu
 })
 
 const summaryOf = async (financialYear) => (await request(`/api/budget/summary?financialYear=${encodeURIComponent(financialYear)}`)).data
+const createFyColumn = async (label) => {
+  const result = await request('/api/custom-fields', { method: 'POST', body: { module: 'assessments', label, type: 'currency' } })
+  assert.equal(result.response.status, 201, JSON.stringify(result.data))
+  return result.data.item
+}
 
-test('FY 2026-27 import fills the 24 approved columns and deducts Total Budget FY', async () => {
+test('FY 2026-27 import fills the approved columns and deducts the dynamic FY column', async () => {
   const configured = await configure('FY 2026-27', 100000000)
   assert.equal(configured.response.status, 200, JSON.stringify(configured.data))
   assert.equal(configured.data.summary.totalAllocations, 0)
+  await createFyColumn('FY 26')
 
   const buffer = workbook(FY26_ROWS)
   const preview = await upload(buffer, 'qa-fy26.xlsx', '/api/assessments/import/preview')
   assert.equal(preview.response.status, 200)
   // Every approved header is recognised: none lands in the "extra columns" list.
-  for (const header of APPROVED) {
+  for (const header of APPROVED.filter((header) => header !== 'FY 26')) {
     assert.equal(preview.data.extraColumns.includes(header), false, `${header} should map to a Budget field`)
   }
   assert.equal(preview.data.summary.valid, 3)
@@ -173,7 +179,7 @@ test('FY 2026-27 import fills the 24 approved columns and deducts Total Budget F
 
   const source = await request('/api/assessments/source?pageSize=200')
   assert.equal(source.response.status, 200)
-  assert.deepEqual(source.data.columns.slice(0, 24).map((column) => column.label), APPROVED)
+  assert.deepEqual(source.data.columns.filter((column) => APPROVED.includes(column.label)).map((column) => column.label), APPROVED)
   const recordA = source.data.items.find((item) => item.projectId === 'FY26-A')
   assert.ok(recordA)
   const valueOf = (label) => {
@@ -192,12 +198,12 @@ test('FY 2026-27 import fills the 24 approved columns and deducts Total Budget F
   const summary = await summaryOf('FY 2026-27')
   assert.equal(summary.initialAmount, 100000000)
   // Allocation is the sum of Total Budget FY only, never the quarters.
-  assert.equal(summary.totalAllocations, 45000000)
-  assert.equal(summary.availableBudget, 55000000)
-  assert.equal(summary.utilizationPercent, 45)
+  assert.equal(summary.totalAllocations, 10000000)
+  assert.equal(summary.availableBudget, 90000000)
+  assert.equal(summary.utilizationPercent, 10)
 })
 
-test('editing Total Budget FY deducts only the difference', async () => {
+test('editing Total Budget FY does not alter the dynamic FY deduction', async () => {
   const source = await request('/api/assessments/source?pageSize=200')
   const recordA = source.data.items.find((item) => item.projectId === 'FY26-A')
 
@@ -213,18 +219,12 @@ test('editing Total Budget FY deducts only the difference', async () => {
 
   const afterEdit = await summaryOf('FY 2026-27')
   // 2 crore became 2.5 crore: 50 lakh more is deducted, not 2.5 crore again.
-  assert.equal(afterEdit.totalAllocations, before.totalAllocations + 5000000)
-  assert.equal(afterEdit.totalAllocations, 50000000)
-  assert.equal(afterEdit.availableBudget, 50000000)
+  assert.equal(afterEdit.totalAllocations, before.totalAllocations)
+  assert.equal(afterEdit.totalAllocations, 10000000)
+  assert.equal(afterEdit.availableBudget, 90000000)
 
   const ledger = (await request('/api/budget/transactions?financialYear=FY%202026-27&type=allocation')).data.items
-  assert.equal(ledger.length, ledgerBefore + 1)
-  const change = ledger[0]
-  assert.equal(money(change.difference), 5000000)
-  assert.equal(money(change.amount), 5000000)
-  assert.equal(money(change.previous_value), 20000000)
-  assert.equal(money(change.new_value), 25000000)
-  assert.match(change.reason, /only the difference/)
+  assert.equal(ledger.length, ledgerBefore)
 })
 
 test('uploading the same file again deducts nothing twice', async () => {
@@ -256,13 +256,13 @@ test('deleting a record restores its allocation', async () => {
   assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data))
 
   const afterDelete = await summaryOf('FY 2026-27')
-  assert.equal(afterDelete.totalAllocations, before.totalAllocations - 10000000)
-  assert.equal(afterDelete.totalAllocations, 40000000)
-  assert.equal(afterDelete.availableBudget, 60000000)
+  assert.equal(afterDelete.totalAllocations, before.totalAllocations - 2000000)
+  assert.equal(afterDelete.totalAllocations, 8000000)
+  assert.equal(afterDelete.availableBudget, 92000000)
 
   const ledger = (await request('/api/budget/transactions?financialYear=FY%202026-27&type=allocation')).data.items
-  assert.equal(money(ledger[0].difference), -10000000)
-  assert.equal(money(ledger[0].previous_value), 10000000)
+  assert.equal(money(ledger[0].difference), -2000000)
+  assert.equal(money(ledger[0].previous_value), 2000000)
   assert.equal(money(ledger[0].new_value), 0)
 })
 
@@ -270,6 +270,7 @@ test('a second financial year keeps its own allocation and budget', async () => 
   const fy26Before = await summaryOf('FY 2026-27')
   const configured = await configure('FY 2027-28', 20000000)
   assert.equal(configured.response.status, 200, JSON.stringify(configured.data))
+  await createFyColumn('FY 27')
 
   const committed = await upload(workbook(FY27_ROWS), 'qa-fy27.xlsx')
   assert.equal(committed.response.status, 201, JSON.stringify(committed.data))
@@ -277,8 +278,8 @@ test('a second financial year keeps its own allocation and budget', async () => 
 
   const fy27 = await summaryOf('FY 2027-28')
   assert.equal(fy27.initialAmount, 20000000)
-  assert.equal(fy27.totalAllocations, 7000000)
-  assert.equal(fy27.availableBudget, 13000000)
+  assert.equal(fy27.totalAllocations, 1000000)
+  assert.equal(fy27.availableBudget, 19000000)
 
   const fy26After = await summaryOf('FY 2026-27')
   assert.equal(fy26After.totalAllocations, fy26Before.totalAllocations)
@@ -289,7 +290,7 @@ test('a second financial year keeps its own allocation and budget', async () => 
   assert.ok(years.includes('FY 2027-28'))
 })
 
-test('Excel and PDF exports use the approved 24 columns', async () => {
+test('Excel and PDF exports use the approved columns', async () => {
   const before = await summaryOf('FY 2026-27')
 
   const excel = await download('/api/assessments/source?download=all&format=xlsx')
@@ -297,7 +298,7 @@ test('Excel and PDF exports use the approved 24 columns', async () => {
   const book = XLSX.read(excel.buffer, { type: 'buffer' })
   const rows = XLSX.utils.sheet_to_json(book.Sheets.Budget, { header: 1, defval: '' })
   const headers = rows[0].map((cell) => String(cell).trim())
-  assert.deepEqual(headers.slice(0, 24), APPROVED)
+  assert.deepEqual(headers.filter((header) => APPROVED.includes(header) && header !== 'FY 26'), APPROVED.filter((header) => header !== 'FY 26'))
   for (const removed of ['Cost - Q1', 'Cost - Q2', 'Cost - Q3', 'Cost - Q4', 'Total of Q1-Q4', 'Difference of Total Budget vs Spend', 'Excess of Total Budget vs Spend']) {
     assert.equal(headers.includes(removed), false, `Unexpected column in the export: ${removed}`)
   }
