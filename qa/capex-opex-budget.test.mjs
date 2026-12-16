@@ -234,6 +234,34 @@ test('editing FY\'26 F or moving Cost type keeps both annual budgets correct', a
   assert.equal(balances.opex.availableBudget, 4000000 - EXPECTED_OPEX_SPEND - 60000)
 })
 
+test('management queries follow normalized Cost Type values after edits', async () => {
+  const created = await request('/api/assessments', {
+    method: 'POST',
+    body: { assetId: 'TYPE-NORMALIZATION', costType: 'Other', poDate: '2026-09-01' },
+  })
+  assert.equal(created.response.status, 201, JSON.stringify(created.data))
+  const id = created.data.item.id
+  let capex = await request('/api/assessments?costType=CAPEX&search=TYPE-NORMALIZATION')
+  let opex = await request('/api/assessments?costType=OPEX&search=TYPE-NORMALIZATION')
+  assert.equal(capex.data.items.length, 0)
+  assert.equal(opex.data.items.length, 0)
+
+  let edited = await request(`/api/assessments/${id}`, { method: 'PATCH', body: { costType: 'Operating Expense' } })
+  assert.equal(edited.response.status, 200)
+  opex = await request('/api/assessments?costType=OPEX&search=TYPE-NORMALIZATION')
+  assert.equal(opex.data.items.length, 1)
+  capex = await request('/api/assessments?costType=CAPEX&search=TYPE-NORMALIZATION')
+  assert.equal(capex.data.items.length, 0)
+
+  edited = await request(`/api/assessments/${id}`, { method: 'PATCH', body: { costType: 'CAPEX- spend' } })
+  assert.equal(edited.response.status, 200)
+  capex = await request('/api/assessments?costType=CAPEX&search=TYPE-NORMALIZATION')
+  assert.equal(capex.data.items.length, 1)
+  opex = await request('/api/assessments?costType=OPEX&search=TYPE-NORMALIZATION')
+  assert.equal(opex.data.items.length, 0)
+  await request(`/api/assessments/${id}`, { method: 'DELETE' })
+})
+
 test('deleting and restoring a record updates the right annual budget', async () => {
   const list = await request('/api/assessments?search=OX-1')
   const record = list.data.items.find((item) => item.projectId === 'OX-1')

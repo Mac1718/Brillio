@@ -68,6 +68,7 @@ function group(rows, keyFn, extra = {}) {
  */
 router.get('/summary', async (req, res, next) => {
   try {
+    res.set('Cache-Control', 'private, no-store')
     const requestedType = String(req.query.type || '').toUpperCase()
     const type = ['CAPEX', 'OPEX', 'UNCLASSIFIED'].includes(requestedType) ? requestedType : null
     const quarter = QUARTERS.includes(String(req.query.quarter || '').toUpperCase())
@@ -157,7 +158,10 @@ router.get('/summary', async (req, res, next) => {
       }
     })
 
-    const yearRows = withCosts.filter((row) => year == null || row.year === year)
+    // PO Date remains the primary reporting date, but Budget imports can
+    // legitimately have no PO Date and still carry an explicit FY column.
+    // Include those rows when their stored financial-year period matches.
+    const yearRows = withCosts.filter((row) => year == null || row.year === year || row.periods.some((period) => Number(period.year) === year))
     const periodRows = yearRows.filter((row) => (quarter ? row.quarter === quarter : true))
     const scoped = type ? periodRows.filter((row) => row.type === type) : periodRows
     const spendScope = classified.filter((row) => row.spend != null && (!type || row.type === type) && (!quarter || row.quarter === quarter))

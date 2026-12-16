@@ -202,7 +202,11 @@ function buildFilters(query_) {
   // Reporting periods are derived from the stored PO Date, the single source
   // of truth, so filters cannot disagree with the dashboards.
   if (query_.year) {
-    clauses.push("CAST(substr(a.po_date, 1, 4) AS INTEGER) = ?")
+    // Imported Budget workbooks may carry FY/quarter columns without a PO
+    // Date. Those rows still belong to the requested financial year through
+    // assessment_periods and must not disappear from CAPEX/OPEX management.
+    clauses.push("(CAST(substr(a.po_date, 1, 4) AS INTEGER) = ? OR EXISTS (SELECT 1 FROM assessment_periods ap WHERE ap.record_id = a.id AND ap.year = ?))")
+    params.push(Number(query_.year))
     params.push(Number(query_.year))
   }
   if (query_.quarter) {
@@ -233,13 +237,13 @@ function buildFilters(query_) {
   // compared, so "capex", "CapEx" and "CAP EX" are the same bucket.
   if (query_.costType) {
     const wanted = classifyCostType(query_.costType)
-    const normalized = "UPPER(REPLACE(REPLACE(COALESCE(a.cost_type, ''), ' ', ''), '_', ''))"
+    const normalized = "UPPER(REPLACE(REPLACE(REPLACE(COALESCE(a.cost_type, ''), ' ', ''), '_', ''), '-', ''))"
     if (wanted === 'CAPEX') {
-      clauses.push(`${normalized} IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE')`)
+      clauses.push(`${normalized} IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE', 'CAPITALEXP', 'CAPEXSPEND')`)
     } else if (wanted === 'OPEX') {
-      clauses.push(`${normalized} IN ('OPEX', 'OPERATING', 'OPERATIONAL', 'REVENUE')`)
+      clauses.push(`${normalized} IN ('OPEX', 'OPERATING', 'OPERATIONAL', 'OPERATINGEXPENSE', 'OPERATINGEXPENDITURE', 'OPERATIONALEXPENDITURE', 'REVENUE', 'OPEXSPEND')`)
     } else {
-      clauses.push(`${normalized} NOT IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE', 'OPEX', 'OPERATING', 'OPERATIONAL', 'REVENUE')`)
+      clauses.push(`${normalized} NOT IN ('CAPEX', 'CAPITAL', 'CAPITALEXPENDITURE', 'CAPITALEXP', 'CAPEXSPEND', 'OPEX', 'OPERATING', 'OPERATIONAL', 'OPERATINGEXPENSE', 'OPERATINGEXPENDITURE', 'OPERATIONALEXPENDITURE', 'REVENUE', 'OPEXSPEND')`)
     }
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params }
@@ -298,6 +302,9 @@ router.get('/filters', async (req, res, next) => {
 
 router.get('/', async (req, res, next) => {
   try {
+    // Management views are type- and FY-sensitive. Do not let a cached empty
+    // response survive an import or a Cost Type edit.
+    res.set('Cache-Control', 'private, no-store')
     const page = Math.max(1, Number(req.query.page) || 1)
     const pageSize = Math.min(200, Math.max(5, Number(req.query.pageSize) || 25))
     const { where, params } = buildFilters(req.query)

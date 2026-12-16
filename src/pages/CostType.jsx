@@ -51,6 +51,10 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
   const [error, setError] = useState('')
   const [form, setForm] = useState({ open: false, mode: 'edit', record: null })
   const [busy, setBusy] = useState(false)
+  const [search, setSearch] = useState('')
+  const [pageSize, setPageSize] = useState(25)
+  const [page, setPage] = useState(1)
+  const [selected, setSelected] = useState(() => new Set())
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -80,6 +84,22 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
   }, [type, year])
 
   useEffect(() => { load() }, [load, refreshKey])
+  useEffect(() => { setPage(1); setSelected(new Set()) }, [type, year, search, pageSize])
+
+  const filteredRecords = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    if (!query) return records
+    return records.filter((record) => Object.entries(record).some(([key, value]) => !['periods', 'custom'].includes(key) && value != null && String(value).toLowerCase().includes(query)))
+  }, [records, search])
+  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / pageSize))
+  const visibleRecords = filteredRecords.slice((page - 1) * pageSize, page * pageSize)
+  const allVisibleSelected = visibleRecords.length > 0 && visibleRecords.every((record) => selected.has(record.id))
+  const toggleAllVisible = () => setSelected((current) => {
+    const next = new Set(current)
+    if (allVisibleSelected) visibleRecords.forEach((record) => next.delete(record.id))
+    else visibleRecords.forEach((record) => next.add(record.id))
+    return next
+  })
 
   const totals = summary?.summary
   const coverage = summary?.coverage || {}
@@ -345,15 +365,24 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
             </div>
           ) : null}
 
-          <SectionTitle hint={`${records.length} record${records.length === 1 ? '' : 's'} shown${records.length >= PAGE_SIZE ? ` (first ${PAGE_SIZE})` : ''}`}>
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <SectionTitle hint={`${filteredRecords.length} of ${records.length} records · ${selected.size} selected`}>
             {label} transactions · {periodLabel}
           </SectionTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${label} records...`} aria-label={`Search ${label} records`} />
+            <label className="text-[11px] muted" htmlFor={`${label}-page-size`}>Rows</label>
+            <select id={`${label}-page-size`} className="input input-auto" value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))}>{[25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}</select>
+          </div>
+          </div>
 
           <Card className="cost-register-card">
             <div className="table-scroll">
               <table className="data-table">
                 <thead>
                   <tr>
+                    <th><input type="checkbox" aria-label={`Select all visible ${label} records`} checked={allVisibleSelected} onChange={toggleAllVisible} /></th>
+                    <th>#</th>
                     <th>Record</th>
                     <th>Department</th>
                     <th>Cost Type</th>
@@ -383,8 +412,10 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
                   </tr>
                 </thead>
                 <tbody>
-                  {records.map((record) => (
+                  {visibleRecords.map((record, index) => (
                     <tr key={record.id}>
+                      <td><input type="checkbox" aria-label={`Select ${record.assetId || record.projectName || 'record'}`} checked={selected.has(record.id)} onChange={() => setSelected((current) => { const next = new Set(current); if (next.has(record.id)) next.delete(record.id); else next.add(record.id); return next })} /></td>
+                      <td className="mono text-[11.5px]">{(page - 1) * pageSize + index + 1}</td>
                       <td className="max-w-[200px]">
                         <div className="truncate text-[12.5px] font-medium">{record.assetId || record.serial || record.projectName || record.memo || '—'}</div>
                         <div className="truncate text-[11px] faint">{record.name || ''}</div>
@@ -440,9 +471,13 @@ export default function CostType({ type, notify, settings, refreshKey = 0, onCha
                       </td>
                     </tr>
                   ))}
-                  {!records.length ? <tr><td colSpan={22 + quarterColumns.length + forecastColumns.length + columns.length + 1} className="py-6 text-center text-[12px] faint">No transactions in this period</td></tr> : null}
+                  {!visibleRecords.length ? <tr><td colSpan={24 + quarterColumns.length + forecastColumns.length + columns.length + 1} className="py-6 text-center text-[12px] faint">{search ? 'No records match the current search' : 'No transactions in this period'}</td></tr> : null}
                 </tbody>
               </table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t px-3 py-2 text-[11.5px] muted">
+              <span>Showing {filteredRecords.length ? (page - 1) * pageSize + 1 : 0}-{Math.min(page * pageSize, filteredRecords.length)} of {filteredRecords.length}</span>
+              <div className="flex items-center gap-2"><button type="button" className="btn btn-sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</button><span>Page {page} of {pageCount}</span><button type="button" className="btn btn-sm" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>Next</button></div>
             </div>
           </Card>
         </>
